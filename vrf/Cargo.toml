@@ -1,0 +1,28 @@
+[package]
+name = "vrf"
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+backend = { path = "../crates/backend" }
+utils = { path = "../crates/utils" }
+lean_vm = { path = "../crates/lean_vm" }
+lean_compiler = { path = "../crates/lean_compiler" }
+lean_prover = { path = "../crates/lean_prover" }
+
+postcard = { workspace = true }
+serde = { workspace = true }
+zeroize = { version = "1.8", features = ["derive"] }
+include_dir = { workspace = true }
+
+[dev-dependencies]
+rand.workspace = true
+proptest = "1.6"
+criterion = { version = "0.5", features = ["html_reports"] }
+
+[[bench]]
+name = "vrf_bench"
+harness = false
