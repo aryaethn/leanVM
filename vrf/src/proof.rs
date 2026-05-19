@@ -17,7 +17,7 @@ use crate::key::{VrfPublicKey, VrfSecretKey};
 
 /// The WHIR proof rate used for VRF proofs: rate = 1/4 (log_inv_rate = 2).
 ///
-/// Balances proof size (~200 kB) against security (≈124 bits) for the VRF's
+/// Balances proof size (~115 KB) against security (≈124 bits) for the VRF's
 /// small two-hash circuit. Increase to 3 or 4 for smaller proofs at higher prover cost.
 const VRF_LOG_INV_RATE: usize = 2;
 
