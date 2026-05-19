@@ -1,22 +1,27 @@
-//! Post-Quantum VRF for Ethereum RANDAO.
+//! Post-Quantum VRF for Ethereum RANDAO — Construction II.
 //!
 //! This crate implements a PRF-commitment Verifiable Random Function (VRF) built
 //! on top of leanMultisig's Poseidon1 and WHIR infrastructure. It is the reference
 //! implementation for the EIP that replaces EIP-7998 (BLS-based RANDAO VRF) at the
 //! Ethereum post-quantum milestone L*.
 //!
-//! # Construction
+//! # Construction II
 //!
 //! ```text
-//! vrf_sk  = Poseidon1([seed_fe(11), DOMAIN_VRF_DERIVE, 0×4])[0]
-//! pk_vrf  = Poseidon1([vrf_sk, DOMAIN_VRF_PK, 0×14])[0]
-//! y       = Poseidon1([vrf_sk, encode_vrf_input(slot, randao_mix)])[0]
-//! pi      = WHIR_Prove(witness: vrf_sk,
-//!                      statement: pk_vrf is correct AND y is correct)
+//! vrf_sk  = compress([seed_fe(11), DOMAIN_VRF_DERIVE, 0^4])        ∈ F_p^8
+//! pk_vrf  = compress([vrf_sk, DOMAIN_VRF_PK, 0^7])                  ∈ F_p^8
+//! m       = compress([encode_vrf_input(slot, randao_mix), DOMAIN_VRF_EVAL])  ∈ F_p^8
+//! y       = compress([vrf_sk, m])                                    ∈ F_p^8
+//! pi      = WHIR_Prove(witness: vrf_sk (8 FEs),
+//!                      statement: pk_vrf correct AND y correct,
+//!                      public input: 31 FEs = pk_vrf[8] || input[15] || y[8])
 //! ```
 //!
-//! All `Poseidon1` calls use `poseidon16_compress` (Davies-Meyer, width 16,
+//! All `compress` calls use `poseidon16_compress` (Davies-Meyer, width 16,
 //! KoalaBear field, S-box degree 3). See `vrf/FINDINGS.md` for confirmed parameters.
+//!
+//! The 8-element secret key provides ~248 bits of classical security and ~124 bits
+//! of quantum security, matching the leanMultisig security level.
 //!
 //! # Security model
 //!
@@ -53,6 +58,6 @@ mod proof;
 pub use error::VrfError;
 pub use eval::{VrfOutput, vrf_eval};
 pub use input::encode_vrf_input;
-pub use key::{DOMAIN_VRF_DERIVE, DOMAIN_VRF_INPUT, DOMAIN_VRF_PK, VrfPublicKey, VrfSecretKey};
+pub use key::{DOMAIN_VRF_DERIVE, DOMAIN_VRF_EVAL, DOMAIN_VRF_INPUT, DOMAIN_VRF_PK, VrfPublicKey, VrfSecretKey};
 pub use circuit::init_vrf_bytecode;
 pub use proof::{VrfProof, vrf_prove, vrf_verify};

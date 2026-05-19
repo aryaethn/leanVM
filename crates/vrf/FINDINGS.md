@@ -107,7 +107,8 @@ The encoding function (see `vrf/src/input.rs`) produces 15 field elements for `(
 - Elements 4–14: `randao_mix` (32 bytes), 11 field elements (bytes [0:3], …, [27:30], [30:32]·0-padded)
 - Total: 1 + 3 + 11 = **15 elements**
 
-Combined with `vrf_sk` at position 0, the Poseidon input for `y` has exactly 16 elements.
+In Construction II, `encode_vrf_input` is used as the left 15 elements of the inner-hash
+state, with `DOMAIN_VRF_EVAL` as the 16th element, filling the state exactly.
 
 ---
 
@@ -140,10 +141,14 @@ values. They do not occupy canonical field-element slots that our domain tags wo
 | `DOMAIN_VRF_INPUT` | `p - 1 = 2,130,706,432` | `KoalaBear::new(0x7f000000)` |
 | `DOMAIN_VRF_PK` | `p - 2 = 2,130,706,431` | `KoalaBear::new(0x7effffff)` |
 | `DOMAIN_VRF_DERIVE` | `p - 3 = 2,130,706,430` | `KoalaBear::new(0x7efffffe)` |
+| `DOMAIN_VRF_EVAL` | `p - 4 = 2,130,706,429` | `KoalaBear::new(0x7efffffd)` |
+
+`DOMAIN_VRF_EVAL` is used as the final element of the inner-hash Poseidon state in
+Construction II: `m = compress([encode_vrf_input[0..15], DOMAIN_VRF_EVAL])`.
 
 **Collision check:**
-- All three values exceed `2^24 = 16,777,216`, so they cannot appear in any 3-byte packing of external bytes.
-- Max value in `SNARK_DOMAIN_SEP` is `2,063,844,858 < 2,130,706,430`. No collision. ✓
+- All four values exceed `2^24 = 16,777,216`, so they cannot appear in any 3-byte packing of external bytes.
+- Max value in `SNARK_DOMAIN_SEP` is `2,063,844,858 < 2,130,706,429`. No collision. ✓
 - `LOGUP_*` constants are `{0, 1, 2}`. No collision. ✓
 - leanSig tweaks are sub-field packed values; the 8-bit separators `{0, 1, 2}` do not
   conflict with large near-prime values. ✓
@@ -192,9 +197,10 @@ pub fn verify_execution(
 ) -> Result<(ProofVerificationDetails, RawProof<F>), ProofError>
 ```
 
-**The VRF circuit is expressed as a zkDSL program** (two `poseidon16_compress` calls
-with a shared private witness `vrf_sk`), compiled to `Bytecode` and proved with
-`prove_execution`. This matches exactly how XMSS verification is done.
+**The VRF circuit is expressed as a zkDSL program** (three `poseidon16_compress` calls —
+pk check, inner hash `m`, and outer hash `y` — sharing the private witness `vrf_sk`, an
+8-element hint row), compiled to `Bytecode` and proved with `prove_execution`. This matches
+exactly how XMSS verification is done.
 
 ### Proof system parameters
 
@@ -222,7 +228,7 @@ rustc --version
 
 ---
 
-## Summary of Key Parameters for VRF Implementation
+## Summary of Key Parameters for VRF Implementation (Construction II)
 
 | Parameter | Value |
 |-----------|-------|
@@ -232,13 +238,17 @@ rustc --version
 | Full rounds `Rf` | `8` |
 | Partial rounds `Rp` | `20` |
 | Compress output | `[KoalaBear; 8]` (first 8 of Davies-Meyer) |
-| VRF sk derivation | `poseidon16_compress([seed_fe(11), DOMAIN_VRF_DERIVE, 0×4])[0]` |
-| VRF pk computation | `poseidon16_compress([vrf_sk, DOMAIN_VRF_PK, 0×14])[0]` |
-| VRF output `y` | `poseidon16_compress([vrf_sk, encode_vrf_input(slot, mix)])[0]` |
+| VRF sk derivation | `poseidon16_compress([seed_fe(11), DOMAIN_VRF_DERIVE, 0^4])` → full 8-element output |
+| VRF pk computation | `poseidon16_compress([vrf_sk[8], DOMAIN_VRF_PK, 0^7])` → full 8-element output |
+| VRF inner hash `m` | `poseidon16_compress([encode_vrf_input[15], DOMAIN_VRF_EVAL])` → 8 elements |
+| VRF output `y` | `poseidon16_compress([vrf_sk[8], m[8]])` → full 8-element output |
 | Encoding | 3 bytes per field element, little-endian |
 | `DOMAIN_VRF_INPUT` | `p - 1 = 2,130,706,432` |
 | `DOMAIN_VRF_PK` | `p - 2 = 2,130,706,431` |
 | `DOMAIN_VRF_DERIVE` | `p - 3 = 2,130,706,430` |
+| `DOMAIN_VRF_EVAL` | `p - 4 = 2,130,706,429` |
 | Proof system | WHIR + zkVM (lean_prover::prove_execution) |
-| VRF public input | `[pk_vrf(1), vrf_input(15), y(1)]` = 17 field elements |
-| VRF private witness | `vrf_sk` (1 field element) via `ExecutionWitness::hints` |
+| Circuit | 3 `poseidon16_compress` calls (pk check, inner hash m, outer hash y) |
+| VRF public input | `[pk_vrf(8), vrf_input(15), y(8)]` = **31 field elements** |
+| VRF private witness | `vrf_sk` (**8 field elements**, one hint row) via `ExecutionWitness::hints` |
+| Quantum security | ~124 bits (8-element key × ~31 bits/element) |

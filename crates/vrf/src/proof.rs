@@ -18,8 +18,9 @@ use crate::key::{VrfPublicKey, VrfSecretKey};
 
 /// The WHIR proof rate used for VRF proofs: rate = 1/4 (log_inv_rate = 2).
 ///
-/// Balances proof size (~115 KB) against security (≈124 bits) for the VRF's
-/// small two-hash circuit. Increase to 3 or 4 for smaller proofs at higher prover cost.
+/// Balances proof size against security (≈124 bits) for the VRF's three-compress
+/// C-II circuit (31-element public input). Increase to 3 or 4 for smaller proofs
+/// at higher prover cost.
 const VRF_LOG_INV_RATE: usize = 2;
 
 /// A serialised VRF proof.
@@ -41,16 +42,16 @@ impl VrfProof {
     }
 }
 
-/// Build the 17-element public input vector: `[pk_vrf, vrf_input[0..15], y]`.
+/// Build the 31-element public input vector: `[pk_vrf[0..8], vrf_input[0..15], y[0..8]]`.
 fn build_public_input(
     pk: VrfPublicKey,
     vrf_input: &[F; 15],
     y: VrfOutput,
 ) -> Vec<F> {
-    let mut pub_input = Vec::with_capacity(17);
-    pub_input.push(pk.0);
+    let mut pub_input = Vec::with_capacity(31);
+    pub_input.extend_from_slice(&pk.0);
     pub_input.extend_from_slice(vrf_input);
-    pub_input.push(y.0);
+    pub_input.extend_from_slice(&y.0);
     pub_input
 }
 
@@ -59,13 +60,36 @@ fn build_public_input(
 /// Returns `(VrfOutput, VrfProof)`.
 ///
 /// # Security
-/// `vrf_sk` is passed to the zkVM as a private hint. This function zeroizes
-/// the copy held in the `hints` map before returning. However, `lean_prover`
-/// expands the witness into VM memory and execution trace vectors internally;
-/// those allocations contain transient copies of `vrf_sk` and are freed without
-/// secure scrubbing — this is an inherent limitation of the current proof system.
-/// Callers operating in hostile environments (swap, core dumps) should be aware
-/// of this residual risk.
+///
+/// ## What this function zeroizes
+/// The 32-byte `Vec<F>` row holding `vrf_sk` in the `hints` map is scrubbed via
+/// volatile byte writes before this function returns, whether proving succeeds or fails.
+///
+/// ## Known limitation: residual key copies in prover internals
+/// `lean_prover::prove_execution` internally calls `try_execute_bytecode` and
+/// `get_execution_trace` (see `lean_prover/src/prove_execution.rs`, lines 30–38), which
+/// copy `vrf_sk` from the hints row into two heap allocations that outlive the hints scrub:
+///
+/// - **`memory: Vec<F>`** — the full VM address space after bytecode execution; contains
+///   `vrf_sk` at the addresses written by `hint_witness`. Freed (not zeroed) when
+///   `prove_execution` returns.
+/// - **`traces: BTreeMap<Table, TableTrace>`** — execution trace columns fed into the WHIR
+///   polynomial commitment; contain `vrf_sk` values in the `Poseidon16Precompile` rows.
+///   Also freed without zeroing.
+///
+/// Both allocations exist only for the duration of the ~81 ms prove call and are then
+/// released to the allocator. Under normal OS operation the pages are zeroed before reuse.
+/// Under **swap, core dump, `/proc/self/mem` read, or a post-compromise memory scan** the
+/// freed pages may retain key material for an unbounded interval.
+///
+/// This is an inherent limitation of the current `lean_prover` API, which does not expose
+/// a post-prove scrub hook. Mitigation options for callers with strict key-hygiene
+/// requirements:
+/// - Use `mlock`/`VirtualLock` to pin the process address space and prevent swapping.
+/// - Run the prover in an isolated process (fork + exec) so that address space is
+///   discarded when the child exits.
+/// - Accept the residual risk for the slot-proposer use case, where a 12-second window
+///   between propose events is adequate for the freed pages to be reclaimed.
 ///
 /// # Errors
 /// Returns `VrfError::ProverError` if the zkVM trace generation or WHIR proof
@@ -81,7 +105,7 @@ pub fn vrf_prove(
     let public_input = build_public_input(pk, &vrf_input, y);
 
     let mut hints: HashMap<String, Vec<Vec<F>>> = HashMap::new();
-    hints.insert("vrf_sk".to_string(), vec![vec![sk.0]]);
+    hints.insert("vrf_sk".to_string(), vec![sk.0.to_vec()]);
 
     let mut witness = ExecutionWitness {
         preamble_memory_len: 0,
