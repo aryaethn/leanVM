@@ -9,7 +9,6 @@ edition = "2024"
 
 [workspace]
 members = [
-    "vrf",
     "crates/*",
     "crates/backend/utils",
     "crates/backend/field",

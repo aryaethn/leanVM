@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repo is
 
-A post-quantum VRF implementation targeting Ethereum's RANDAO mechanism, intended as an EIP. The construction is a PRF-commitment VRF (`y = Poseidon1(vrf_sk || encode(slot, randao_mix))`) built on top of `leanMultisig`, a minimal zkVM that aggregates hash-based (leanXMSS) validator signatures. This repo is a fork of leanMultisig; the VRF crate lives at `vrf/`.
+A post-quantum VRF implementation targeting Ethereum's RANDAO mechanism, intended as an EIP. The construction is a PRF-commitment VRF (`y = Poseidon1(vrf_sk || encode(slot, randao_mix))`) built on top of `leanMultisig`, a minimal zkVM that aggregates hash-based (leanXMSS) validator signatures. This repo is a fork of leanMultisig; the VRF crate lives at `crates/vrf/`.
 
 Reference documents: `project-files/project-charter.md`, `project-files/technical-background.md`, `claude-code-impl-prompt.md`.
 
@@ -82,19 +82,19 @@ The security level is ≈124 bits (Johnson bound + degree-5 KoalaBear extension 
 | `crates/sub_protocols` | `AirSumcheckSession`, stacked PCS |
 | `crates/rec_aggregation` | XMSS aggregation programs (zkDSL + recursion) |
 | `crates/xmss` | XMSS signer/verifier (non-circuit) |
-| `vrf/` | **VRF crate (this project)** |
+| `crates/vrf/` | **VRF crate (this project)** |
 
 ### How proofs work (high level)
 
 Programs are written in the **zkDSL** (see `crates/lean_compiler/zkDSL.md`), compiled to `Bytecode` via `lean_compiler::compile_program`, then proved via `lean_prover::prove_execution(bytecode, public_input, &witness, &whir_config, false)`. The witness supplies private data through `ExecutionWitness { hints: HashMap<String, Vec<Vec<F>>> }`. Verification uses `lean_prover::verify_execution(bytecode, public_input, proof)` — the verifier only needs the bytecode, public input, and proof (not the witness).
 
-The existing XMSS program lives in `crates/rec_aggregation/zkdsl_implem/`. The VRF program lives in `vrf/zkdsl/vrf.py`.
+The existing XMSS program lives in `crates/rec_aggregation/zkdsl_implem/`. The VRF program lives in `crates/vrf/zkdsl/vrf.py`.
 
 ---
 
 ## VRF construction
 
-### Parameters confirmed from source (see `vrf/FINDINGS.md`)
+### Parameters confirmed from source (see `crates/vrf/FINDINGS.md`)
 
 | Item | Value |
 |------|-------|
@@ -119,7 +119,7 @@ y       = poseidon16_compress([vrf_sk, encode_vrf_input(slot, mix)])[0]
 
 ### Circuit / proof approach
 
-The VRF proof is a zkVM execution proof of a short zkDSL program (`vrf/zkdsl/vrf.py`) that checks both Poseidon calls against the public inputs `[pk_vrf, vrf_input[15], y]` using the private hint `vrf_sk`. It uses `lean_prover::prove_execution` at the same WHIR security parameters as the XMSS aggregation.
+The VRF proof is a zkVM execution proof of a short zkDSL program (`crates/vrf/zkdsl/vrf.py`) that checks both Poseidon calls against the public inputs `[pk_vrf, vrf_input[15], y]` using the private hint `vrf_sk`. It uses `lean_prover::prove_execution` at the same WHIR security parameters as the XMSS aggregation.
 
 ---
 
@@ -146,7 +146,7 @@ These supplement the workspace-level lint rules (`clippy::all`, `clippy::pedanti
 2. `vrf_prove` and `vrf_verify` return `Result<_, VrfError>` and never panic.
 3. The VRF crate must not introduce any new hash dependencies. Use only `utils::poseidon16_compress`.
 4. The compiled `Bytecode` is cached in a `OnceLock` (same pattern as `rec_aggregation::get_aggregation_bytecode`).
-5. Every public item in `vrf/src/` requires a doc comment that states the security model and assumption.
+5. Every public item in `crates/vrf/src/` requires a doc comment that states the security model and assumption.
 
 ---
 
@@ -156,18 +156,18 @@ All VRF crate source files are written and the crate compiles against `rust-tool
 
 | File | Status |
 |------|--------|
-| `vrf/src/key.rs` | Written — `VrfSecretKey`, `VrfPublicKey`, domain constants |
-| `vrf/src/input.rs` | Written — `pack_bytes_3`, `encode_vrf_input` |
-| `vrf/src/eval.rs` | Written — `vrf_eval`, `VrfOutput` |
-| `vrf/src/circuit.rs` | Written — `get_vrf_bytecode()` (OnceLock + include_dir) |
-| `vrf/zkdsl/vrf.py` | Written — two-Poseidon zkDSL circuit |
-| `vrf/src/proof.rs` | Written — `vrf_prove`, `vrf_verify` |
-| `vrf/src/error.rs` | Written — `VrfError` enum |
-| `vrf/src/lib.rs` | Written — public re-exports |
-| `vrf/tests/correctness.rs` | Written — prove/verify roundtrip + rejection tests |
-| `vrf/tests/uniqueness.rs` | Written — key/slot/mix change tests |
-| `vrf/tests/kat.rs` | Written — KAT stubs (hardcoded values TBD after first run) |
-| `vrf/benches/vrf_bench.rs` | Written — Criterion benchmarks |
+| `crates/vrf/src/key.rs` | Written — `VrfSecretKey`, `VrfPublicKey`, domain constants |
+| `crates/vrf/src/input.rs` | Written — `pack_bytes_3`, `encode_vrf_input` |
+| `crates/vrf/src/eval.rs` | Written — `vrf_eval`, `VrfOutput` |
+| `crates/vrf/src/circuit.rs` | Written — `get_vrf_bytecode()` (OnceLock + include_dir) |
+| `crates/vrf/zkdsl/vrf.py` | Written — two-Poseidon zkDSL circuit |
+| `crates/vrf/src/proof.rs` | Written — `vrf_prove`, `vrf_verify` |
+| `crates/vrf/src/error.rs` | Written — `VrfError` enum |
+| `crates/vrf/src/lib.rs` | Written — public re-exports |
+| `crates/vrf/tests/correctness.rs` | Written — prove/verify roundtrip + rejection tests |
+| `crates/vrf/tests/uniqueness.rs` | Written — key/slot/mix change tests |
+| `crates/vrf/tests/kat.rs` | Written — KAT stubs (hardcoded values TBD after first run) |
+| `crates/vrf/benches/vrf_bench.rs` | Written — Criterion benchmarks |
 | `rust-toolchain.toml` | Written — `channel = "1.88.0"` |
 
 **Test status (Session 004)**:
@@ -185,8 +185,8 @@ All 32 tests pass with `cargo test -p vrf` (Rust 1.88.0, pinned via `rust-toolch
 
 ## Key reference files
 
-- `vrf/FINDINGS.md` — confirmed field/Poseidon/domain-tag parameters
-- `vrf/BENCHMARK_RESULTS.md` — proof timing and size (filled after benchmarks run)
+- `crates/vrf/FINDINGS.md` — confirmed field/Poseidon/domain-tag parameters
+- `crates/vrf/BENCHMARK_RESULTS.md` — proof timing and size (filled after benchmarks run)
 - `project-files/technical-background.md` — cryptographic background and ERRATA
 - `project-files/decision-log.md` — records of settled design choices
 - `project-files/open-questions.md` — unresolved questions that may affect the EIP
