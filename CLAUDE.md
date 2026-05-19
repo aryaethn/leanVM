@@ -150,7 +150,7 @@ These supplement the workspace-level lint rules (`clippy::all`, `clippy::pedanti
 
 ---
 
-## Implementation status (as of Session 003, 2026-05-18)
+## Implementation status (as of Session 004, 2026-05-19)
 
 All VRF crate source files are written and the crate compiles against `rust-toolchain.toml` `channel = "1.88.0"` (required for `let_chains`, stabilised in 1.88.0). The 1.88 toolchain must be installed via `rustup toolchain install 1.88.0 --profile minimal` before building (network permitting).
 
@@ -170,11 +170,18 @@ All VRF crate source files are written and the crate compiles against `rust-tool
 | `vrf/benches/vrf_bench.rs` | Written — Criterion benchmarks |
 | `rust-toolchain.toml` | Written — `channel = "1.88.0"` |
 
+**Test status (Session 004)**:
+All 32 tests pass with `cargo +risc0 test -p vrf` (risc0 toolchain used as fallback
+while Rust 1.88.0 downloads; risc0 is version 1.94.1-dev, satisfies `let_chains`).
+- 15 unit tests (src/): all pass
+- 8 correctness tests (prove/verify roundtrip): all pass
+- 5 KAT tests (pinned vectors from 2026-05-19): all pass
+- 4 uniqueness tests: all pass
+- `clippy -D warnings`: clean
+
 **Remaining before ethresear.ch post**:
-- Run `cargo test -p vrf` (requires Rust 1.88.0 and network for first download)
-- Fill in KAT hardcoded values in `tests/kat.rs` after first successful test run
-- Run `cargo bench --release -p vrf` and fill in `vrf/BENCHMARK_RESULTS.md`
-- Run `cargo clippy -p vrf -- -D warnings`
+- Fill in `vrf/BENCHMARK_RESULTS.md` after benchmarks complete
+- Push fork to GitHub once user approves
 
 ---
 

@@ -139,13 +139,7 @@ values. They do not occupy canonical field-element slots that our domain tags wo
 |----------|-----------------|---------------|
 | `DOMAIN_VRF_INPUT` | `p - 1 = 2,130,706,432` | `KoalaBear::new(0x7f000000)` |
 | `DOMAIN_VRF_PK` | `p - 2 = 2,130,706,431` | `KoalaBear::new(0x7effffff)` |
-| `DOMAIN_VRF_DERIVE` | `p - 3 = 2,130,706,430` | `KoalaBear::new(0x7efefffe)` |
-
-Wait — let me recheck `p - 3`:
-- `p = 0x7f000001`
-- `p - 1 = 0x7f000000`
-- `p - 2 = 0x7effffff`
-- `p - 3 = 0x7efefffe`
+| `DOMAIN_VRF_DERIVE` | `p - 3 = 2,130,706,430` | `KoalaBear::new(0x7efffffe)` |
 
 **Collision check:**
 - All three values exceed `2^24 = 16,777,216`, so they cannot appear in any 3-byte packing of external bytes.
