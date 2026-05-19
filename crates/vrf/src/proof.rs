@@ -8,6 +8,7 @@ use lean_prover::{
 };
 use lean_vm::{ExecutionWitness, F};
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroize;
 
 use crate::circuit::get_vrf_bytecode;
 use crate::error::VrfError;
@@ -57,6 +58,15 @@ fn build_public_input(
 ///
 /// Returns `(VrfOutput, VrfProof)`.
 ///
+/// # Security
+/// `vrf_sk` is passed to the zkVM as a private hint. This function zeroizes
+/// the copy held in the `hints` map before returning. However, `lean_prover`
+/// expands the witness into VM memory and execution trace vectors internally;
+/// those allocations contain transient copies of `vrf_sk` and are freed without
+/// secure scrubbing — this is an inherent limitation of the current proof system.
+/// Callers operating in hostile environments (swap, core dumps) should be aware
+/// of this residual risk.
+///
 /// # Errors
 /// Returns `VrfError::ProverError` if the zkVM trace generation or WHIR proof
 /// fails. This should not happen for valid inputs.
@@ -73,7 +83,7 @@ pub fn vrf_prove(
     let mut hints: HashMap<String, Vec<Vec<F>>> = HashMap::new();
     hints.insert("vrf_sk".to_string(), vec![vec![sk.0]]);
 
-    let witness = ExecutionWitness {
+    let mut witness = ExecutionWitness {
         preamble_memory_len: 0,
         hints,
     };
@@ -81,9 +91,26 @@ pub fn vrf_prove(
     let bytecode = get_vrf_bytecode();
     let whir_config = default_whir_config(VRF_LOG_INV_RATE);
 
-    let exec_proof =
+    let exec_result =
         prove_execution(bytecode, &public_input, &witness, &whir_config, false)
-            .map_err(|e| VrfError::ProverError(e.to_string()))?;
+            .map_err(|e| VrfError::ProverError(e.to_string()));
+
+    // Zeroize the vrf_sk copy in the hints map regardless of prove success/failure.
+    if let Some(rows) = witness.hints.get_mut("vrf_sk") {
+        for row in rows.iter_mut() {
+            for fe in row.iter_mut() {
+                let bytes: &mut [u8] = unsafe {
+                    std::slice::from_raw_parts_mut(
+                        (fe as *mut F).cast::<u8>(),
+                        std::mem::size_of::<F>(),
+                    )
+                };
+                bytes.zeroize();
+            }
+        }
+    }
+
+    let exec_proof = exec_result?;
 
     let proof_bytes = postcard::to_allocvec(&exec_proof.proof)
         .map_err(|e| VrfError::ProverError(format!("proof serialisation: {e}")))?;

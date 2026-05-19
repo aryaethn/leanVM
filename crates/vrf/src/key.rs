@@ -29,8 +29,10 @@ pub const DOMAIN_VRF_DERIVE: KoalaBear = KoalaBear::new(0x7eff_fffe);
 /// A VRF secret key: a single KoalaBear field element derived from the leanSig seed.
 ///
 /// Security: `vrf_sk` is computationally indistinguishable from a uniformly random
-/// field element under Poseidon1 being a PRF (Zhandry 2012 QROM). It is zeroized
-/// from memory on drop.
+/// field element under Poseidon1 being a PRF (Zhandry 2012 QROM). The 4-byte struct
+/// itself is zeroized on drop. `vrf_prove` additionally zeroizes the copy placed in
+/// the zkVM hints map; however, transient copies inside `lean_prover`'s execution
+/// traces are not scrubbed — see `vrf_prove` for the full security note.
 #[derive(Clone)]
 pub struct VrfSecretKey(pub(crate) KoalaBear);
 
