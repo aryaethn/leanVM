@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repo is
 
-A post-quantum VRF implementation targeting Ethereum's RANDAO mechanism, intended as an EIP. The construction is a PRF-commitment VRF (`y = Poseidon1(vrf_sk || encode(slot, randao_mix))`) built on top of `leanMultisig`, a minimal zkVM that aggregates hash-based (leanXMSS) validator signatures. The VRF crate lives at `leanMultisig/vrf/`.
+A post-quantum VRF implementation targeting Ethereum's RANDAO mechanism, intended as an EIP. The construction is a PRF-commitment VRF (`y = Poseidon1(vrf_sk || encode(slot, randao_mix))`) built on top of `leanMultisig`, a minimal zkVM that aggregates hash-based (leanXMSS) validator signatures. This repo is a fork of leanMultisig; the VRF crate lives at `vrf/`.
 
 Reference documents: `project-files/project-charter.md`, `project-files/technical-background.md`, `claude-code-impl-prompt.md`.
 
@@ -14,7 +14,7 @@ Reference documents: `project-files/project-charter.md`, `project-files/technica
 
 ## Build and test commands
 
-All Rust commands run from `leanMultisig/`.
+All Rust commands run from the repo root (this directory).
 
 ```bash
 # Build everything (requires target-cpu=native, set in .cargo/config.toml)
@@ -33,17 +33,17 @@ cargo test -p vrf -- test_prove_verify_roundtrip
 cargo clippy -p vrf -- -D warnings
 
 # Run benchmarks (must be --release)
-cargo bench --release -p vrf 2>&1 | tee leanMultisig/vrf/BENCHMARK_RESULTS.md
+cargo bench --release -p vrf 2>&1 | tee vrf/BENCHMARK_RESULTS.md
 
 # Run the main XMSS aggregation benchmark (reference, not VRF)
 cargo run --release -- xmss --n-signatures 1550 --log-inv-rate 1
 
 # Run zkDSL programs as plain Python (for local testing without proof)
-export PYTHONPATH=/path/to/repo/leanMultisig/crates/lean_compiler
-python leanMultisig/vrf/zkdsl/vrf.py
+export PYTHONPATH=$(pwd)/crates/lean_compiler
+python vrf/zkdsl/vrf.py
 ```
 
-`.cargo/config.toml` in `leanMultisig/` sets `rustflags = ["-C", "target-cpu=native"]`, which is required for the SIMD-accelerated Poseidon and WHIR paths.
+`.cargo/config.toml` sets `rustflags = ["-C", "target-cpu=native"]`, which is required for the SIMD-accelerated Poseidon and WHIR paths.
 
 ---
 
@@ -88,7 +88,7 @@ The security level is ≈124 bits (Johnson bound + degree-5 KoalaBear extension 
 
 Programs are written in the **zkDSL** (see `crates/lean_compiler/zkDSL.md`), compiled to `Bytecode` via `lean_compiler::compile_program`, then proved via `lean_prover::prove_execution(bytecode, public_input, &witness, &whir_config, false)`. The witness supplies private data through `ExecutionWitness { hints: HashMap<String, Vec<Vec<F>>> }`. Verification uses `lean_prover::verify_execution(bytecode, public_input, proof)` — the verifier only needs the bytecode, public input, and proof (not the witness).
 
-The existing XMSS program lives in `crates/rec_aggregation/zkdsl_implem/`. The VRF program lives in `leanMultisig/vrf/zkdsl/vrf.py`.
+The existing XMSS program lives in `crates/rec_aggregation/zkdsl_implem/`. The VRF program lives in `vrf/zkdsl/vrf.py`.
 
 ---
 
@@ -180,9 +180,9 @@ All VRF crate source files are written and the crate compiles against `rust-tool
 
 ## Key reference files
 
-- `leanMultisig/vrf/FINDINGS.md` — confirmed field/Poseidon/domain-tag parameters
-- `leanMultisig/vrf/BENCHMARK_RESULTS.md` — proof timing and size (filled after benchmarks run)
+- `vrf/FINDINGS.md` — confirmed field/Poseidon/domain-tag parameters
+- `vrf/BENCHMARK_RESULTS.md` — proof timing and size (filled after benchmarks run)
 - `project-files/technical-background.md` — cryptographic background and ERRATA
 - `project-files/decision-log.md` — records of settled design choices
 - `project-files/open-questions.md` — unresolved questions that may affect the EIP
-- `leanMultisig/minimal_zkVM.pdf` — VM design document
+- `minimal_zkVM.pdf` — VM design document

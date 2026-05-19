@@ -51,6 +51,7 @@ pub fn encode_vrf_input(slot: u64, randao_mix: &[u8; 32]) -> [KoalaBear; 15] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use backend::PrimeField32;
 
     #[test]
     fn pack_empty() {

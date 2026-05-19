@@ -34,6 +34,12 @@ pub const DOMAIN_VRF_DERIVE: KoalaBear = KoalaBear::new(0x7eff_fffe);
 #[derive(Clone)]
 pub struct VrfSecretKey(pub(crate) KoalaBear);
 
+impl core::fmt::Debug for VrfSecretKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("VrfSecretKey").field(&"[REDACTED]").finish()
+    }
+}
+
 impl Zeroize for VrfSecretKey {
     fn zeroize(&mut self) {
         // Zeroize the 4-byte Montgomery representation via volatile writes.
