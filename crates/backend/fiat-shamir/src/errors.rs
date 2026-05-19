@@ -70,7 +70,7 @@ impl Display for ProofError {
                 f,
                 "LeanVM supports rate 1/2, 1/4, 1/8 and 1/16 (log_inv_rate in {{1, 2, 3, 4}})"
             ),
-            Self::TooBigTable(e) => write!(f, "{}", e),
+            Self::TooBigTable(e) => write!(f, "{e}"),
         }
     }
 }

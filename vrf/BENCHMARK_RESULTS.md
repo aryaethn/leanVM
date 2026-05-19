@@ -10,7 +10,7 @@ Measured on **2026-05-19** using `cargo bench -p vrf` (release profile, native C
 | Chip | Apple M2 |
 | Cores | 8 (4 Performance + 4 Efficiency) |
 | RAM | 8 GB |
-| Toolchain | risc0 (rustc 1.94.1-dev, 2026-04-09) |
+| Toolchain | rustc 1.88.0 (6b00bc388 2025-06-23) |
 | Profile | `bench` (= release, `target-cpu=native`) |
 
 ## WHIR configuration

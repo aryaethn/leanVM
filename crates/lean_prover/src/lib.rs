@@ -80,8 +80,8 @@ impl From<RunnerError> for ProverError {
 impl Display for ProverError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::TooBigTable(e) => write!(f, "{}", e),
-            Self::Runner(e) => write!(f, "{}", e),
+            Self::TooBigTable(e) => write!(f, "{e}"),
+            Self::Runner(e) => write!(f, "{e}"),
             Self::UnknownMessage => write!(f, "Unknown message, not part of the type2"),
             Self::MultipleMessages => write!(f, "Multiple common messages in the type2"),
         }

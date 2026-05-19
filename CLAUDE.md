@@ -171,16 +171,14 @@ All VRF crate source files are written and the crate compiles against `rust-tool
 | `rust-toolchain.toml` | Written — `channel = "1.88.0"` |
 
 **Test status (Session 004)**:
-All 32 tests pass with `cargo +risc0 test -p vrf` (risc0 toolchain used as fallback
-while Rust 1.88.0 downloads; risc0 is version 1.94.1-dev, satisfies `let_chains`).
+All 32 tests pass with `cargo test -p vrf` (Rust 1.88.0, pinned via `rust-toolchain.toml`).
 - 15 unit tests (src/): all pass
 - 8 correctness tests (prove/verify roundtrip): all pass
-- 5 KAT tests (pinned vectors from 2026-05-19): all pass
+- 6 KAT tests (5 pinned vectors from 2026-05-19): all pass
 - 4 uniqueness tests: all pass
 - `clippy -D warnings`: clean
 
 **Remaining before ethresear.ch post**:
-- Fill in `vrf/BENCHMARK_RESULTS.md` after benchmarks complete
 - Push fork to GitHub once user approves
 
 ---

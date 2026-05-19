@@ -1010,7 +1010,7 @@ pub fn base_mul_packed<FP, const WIDTH: usize>(
             res[..4].copy_from_slice(&out_lo.0);
             res[4..].copy_from_slice(&out_hi.0);
         }
-        _ => panic!("Unsupported binomial extension degree: {}", WIDTH),
+        _ => panic!("Unsupported binomial extension degree: {WIDTH}"),
     }
 }
 

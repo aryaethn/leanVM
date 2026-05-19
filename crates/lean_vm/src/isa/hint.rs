@@ -360,7 +360,7 @@ impl Hint {
                 if let Some(msg) = message
                     && let Some(diag) = &mut ctx.hints.diagnostics
                 {
-                    *diag.std_out += &format!("[PANIC] {}\n", msg);
+                    *diag.std_out += &format!("[PANIC] {msg}\n");
                 }
             }
             // Handled by the runner's parallel dispatch; no-op in sequential mode.

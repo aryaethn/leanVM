@@ -1,3 +1,4 @@
+#![allow(clippy::uninlined_format_args)]
 use crate::{
     MIN_LOG_MEMORY_SIZE,
     core::{F, SourceLocation},
