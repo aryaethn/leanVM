@@ -4,6 +4,8 @@ Post-Quantum Verifiable Random Function (VRF) for Ethereum RANDAO, built on top 
 
 This crate is the reference implementation for a proposed EIP that replaces the BLS-based RANDAO VRF ([EIP-7998](https://github.com/ethereum/EIPs/pull/9316)) at the post-quantum milestone L\*. At L\*, BLS keys are retired; this construction migrates RANDAO's security to the hash-based (Poseidon1 + WHIR) infrastructure already present in leanMultisig.
 
+Companion paper: [*Post-Quantum RANDAO: A Hash-Based Verifiable Random Function for Ethereum's Consensus Layer*](pq_vrf_ethereum.pdf) (AryaEthn, draft May 2026). Security proofs and formal bounds for the claims summarised below. Discussion: [ethresear.ch](https://ethresear.ch/t/randao-breaks-at-l-a-post-quantum-vrf-for-ethereum/24906).
+
 ## Construction II
 
 ```text
