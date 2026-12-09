@@ -734,6 +734,456 @@ theorem same_sizes_same_skeleton {hist hist' : List Ev} {b b' : Bool}
 
 end Program
 
+/-! ## L6: the first commitment's history is a return of `readAnnouncedSizes` -/
+
+section L6
+
+/-- A program with no commitment and no opening anywhere in its tree: it only reads, draws, grinds,
+returns or fails. -/
+def NoCommit {α : Type} : VerifierProgram α → Prop
+  | .ret _ => True
+  | .fail => True
+  | .read k => ∀ x, NoCommit (k x)
+  | .sample k => ∀ c, NoCommit (k c)
+  | .grind _ k => NoCommit k
+  | .commit .. => False
+  | .query .. => False
+
+theorem NoCommit.ret_ {α : Type} (a : α) : NoCommit (VerifierProgram.ret a) := trivial
+
+theorem NoCommit.bind {α β : Type} (f : α → VerifierProgram β) (p : VerifierProgram α) :
+    NoCommit p → (∀ a, NoCommit (f a)) → NoCommit (p.bind f) := by
+  induction p with
+  | ret a => intro _ hf; exact hf a
+  | fail => intro _ _; trivial
+  | read k ih => intro hp hf x; exact ih x (hp x) hf
+  | sample k ih => intro hp hf x; exact ih x (hp x) hf
+  | grind b k ih => intro hp hf; exact ih hp hf
+  | commit h w r k ih => intro hp; exact hp.elim
+  | query i ps k ih => intro hp; exact hp.elim
+
+/-- Nodes reached by a run of a no-commit program are no-commit. -/
+theorem NoCommit.after {α : Type} (l : List Ev) :
+    ∀ {p q : VerifierProgram α}, NoCommit p → p.after l = some q → NoCommit q := by
+  induction l with
+  | nil =>
+    intro p q hp h
+    simp only [VerifierProgram.after, Option.some.injEq] at h
+    exact h ▸ hp
+  | cons e es ih =>
+    intro p q hp h
+    cases p with
+    | ret a => simp [VerifierProgram.after] at h
+    | fail => simp [VerifierProgram.after] at h
+    | read k =>
+      cases e <;> simp only [VerifierProgram.after, reduceCtorEq] at h
+      exact ih (hp _) h
+    | sample k =>
+      cases e <;> simp only [VerifierProgram.after, reduceCtorEq] at h
+      exact ih (hp _) h
+    | grind b k =>
+      have hp' : NoCommit k := hp
+      cases e <;> simp only [VerifierProgram.after, reduceCtorEq] at h
+      split at h
+      · exact ih hp' h
+      · simp at h
+    | commit h w r k => exact hp.elim
+    | query i ps k => exact hp.elim
+
+theorem noCommit_readScalars {n : ℕ} : NoCommit (VerifierProgram.readScalars n) := by
+  induction n with
+  | zero => trivial
+  | succ n ih =>
+    simp only [VerifierProgram.readScalars, VerifierProgram.readScalar, VerifierProgram.bind_eq]
+    intro x
+    exact NoCommit.bind (fun xs ↦ (pure (x :: xs) : VerifierProgram (List E))) _ ih
+      fun _ ↦ NoCommit.ret_ _
+
+theorem noCommit_require {c : Prop} [Decidable c] : NoCommit (VerifierProgram.require c) := by
+  unfold VerifierProgram.require
+  split <;> trivial
+
+theorem noCommit_liftOption {α : Type} (o : Option α) : NoCommit (Verifier.liftOption o) := by
+  cases o <;> trivial
+
+/-- **The announced sizes' phase passes only through reads.** `readAnnouncedSizes` reads eight
+scalars, checks them, builds the layout, and returns: no commitment, opening, challenge or proof of
+work. -/
+theorem noCommit_readAnnouncedSizes (bytecode : List K) : NoCommit (readAnnouncedSizes bytecode) := by
+  unfold readAnnouncedSizes
+  simp only [VerifierProgram.bind_eq]
+  refine NoCommit.bind _ _ noCommit_readScalars fun a ↦ ?_
+  refine NoCommit.bind _ _ noCommit_require fun _ ↦ ?_
+  refine NoCommit.bind _ _ noCommit_require fun _ ↦ ?_
+  refine NoCommit.bind _ _ (noCommit_liftOption _) fun _ ↦ ?_
+  exact NoCommit.bind _ _ noCommit_require fun _ ↦ NoCommit.ret_ _
+
+/-- A history with no commitment has no commitment event. -/
+theorem commits_eq_nil_of_mem : ∀ {l : List Ev}, commits l = [] →
+    ∀ {ht w W}, Ev.commit ht w W ∈ l → False
+  | [], _, _, _, _, hm => by simp at hm
+  | e :: es, h, ht, w, W, hm => by
+    rcases List.mem_cons.1 hm with rfl | hm
+    · simp [commits] at h
+    · refine commits_eq_nil_of_mem (l := es) ?_ hm
+      cases e <;> simp_all [commits]
+
+/-- The root's program, followed by anything, only reads events from a commitment, if it reads
+any. -/
+theorem commitStack_bind_after_cons {logN ρ lanes : ℕ} {f : Unit → VerifierProgram Bool}
+    {e : Ev} {es : List Ev} {r : VerifierProgram Bool}
+    (h : ((commitStack logN ρ lanes).bind f).after (e :: es) = some r) :
+    ∃ ht w W, e = Ev.commit ht w W := by
+  unfold commitStack at h
+  simp only [VerifierProgram.bind_eq] at h
+  rcases hl : Whir.ladder logN ρ with _ | _ | ⟨level, rest⟩
+  all_goals
+    simp only [hl, Verifier.liftOption, VerifierProgram.bind] at h
+  · simp [VerifierProgram.after] at h
+  · simp [VerifierProgram.after] at h
+  · cases e with
+    | commit ht w W => exact ⟨_, _, _, rfl⟩
+    | read x => simp [VerifierProgram.readCommitment, VerifierProgram.after, VerifierProgram.bind] at h
+    | sample x => simp [VerifierProgram.readCommitment, VerifierProgram.after, VerifierProgram.bind] at h
+    | grind x => simp [VerifierProgram.readCommitment, VerifierProgram.after, VerifierProgram.bind] at h
+    | query x => simp [VerifierProgram.readCommitment, VerifierProgram.after, VerifierProgram.bind] at h
+
+variable (O : OpeningIface) (prog : LeanIsaProgram) (input : PublicInput)
+
+/-- **L6. A first commitment's history is a return of `readAnnouncedSizes`.** If `h ++ [commit W]`
+is a run of the verifier and `h` has no commitment, then `readAnnouncedSizes` returns after `h`.
+The verifier's tree starts with `readAnnouncedSizes` (a `bind`); a node of the bind is either one
+of `readAnnouncedSizes` (never a commitment: `noCommit_readAnnouncedSizes`), or a node of what
+follows a return, and the first node after that return is the root's commitment, which
+`h`'s events would have to contain. -/
+theorem first_commit_decomp {h : List Ev} {ht w : ℕ} {W : Word}
+    (hr : (leanVmVerifierProgram (bytecodeWords prog) (publicInputDigest input)).Reachable
+      (h ++ [Ev.commit ht w W]))
+    (hfirst : commits h = []) :
+    ∃ a, (readAnnouncedSizes (bytecodeWords prog)).after h = some (.ret a) := by
+  obtain ⟨r, k, hafter, -, -⟩ := reachable_commit_inv' hr
+  rw [leanVmVerifierProgram_eq, vePre] at hafter
+  simp only [VerifierProgram.bind_eq, VerifierProgram.bind_assoc] at hafter
+  rcases VerifierProgram.after_bind_cases _ hafter with ⟨q, hq, hbind⟩ | ⟨a, l₁, l₂, rfl, h1, h2, h3⟩
+  · -- inside `readAnnouncedSizes`
+    have hnc := NoCommit.after _ (noCommit_readAnnouncedSizes (bytecodeWords prog)) hq
+    cases q with
+    | ret a => exact ⟨a, hq⟩
+    | fail => simp [VerifierProgram.bind] at hbind
+    | read k' => simp [VerifierProgram.bind] at hbind
+    | sample k' => simp [VerifierProgram.bind] at hbind
+    | grind b k' => simp [VerifierProgram.bind] at hbind
+    | commit a b c d => exact hnc.elim
+    | query a b c => exact hnc.elim
+  · -- after a return of `readAnnouncedSizes`: the first event is the root's commitment
+    obtain ⟨e, es, rfl⟩ := List.exists_cons_of_ne_nil h2
+    obtain ⟨ht', w', W', rfl⟩ := commitStack_bind_after_cons h3
+    exact (commits_eq_nil_of_mem (ht := ht') (w := w') (W := W') hfirst (by simp)).elim
+
+/-- **L3 without the shape hypothesis.** Every run of the verifier that ends at its first
+commitment has the certificate's doom: the history's events before the commitment are the
+announced sizes' reads (`first_commit_decomp`), and the doom at the root is `RootDoom`
+(`D_at_first_commit`). Neither acceptance, the decomposition of the history, nor the candidates
+are hypotheses. -/
+theorem D_at_first_commit' {h : List Ev} {ht w : ℕ} {W : Word}
+    (hr : (leanVmVerifierProgram (bytecodeWords prog) (publicInputDigest input)).Reachable
+      (h ++ [Ev.commit ht w W]))
+    (hfirst : commits h = []) :
+    (stmtCert O prog input).D (h ++ [Ev.commit ht w W]) := by
+  obtain ⟨a, hl₁⟩ := first_commit_decomp prog input hr hfirst
+  exact D_at_first_commit O prog input hl₁ hr
+
+end L6
+
+/-! ## L7: the sponge run along a history -/
+
+section L7
+
+/-- What the prover supplies that a history does not record: the nonce of the `i`-th event if it is
+a proof of work, and the two halves of the root if it is a commitment (`Ev.commit` records the
+word, not its root; `Ev.grind` records the bits, not the nonce). The sponge's queue lengths and
+tags do not depend on these. -/
+structure Supply where
+  nonce : ℕ → E
+  half : ℕ → E × E
+
+/-- The sponge operations the verifier performs at an event, as `Compile.run` does: a scalar is
+absorbed with `dsObserve`, a challenge is squeezed, a proof of work absorbs its nonce and permutes
+(`absorbNonce`), a commitment absorbs its root's two halves, an opening touches no sponge. -/
+def evOps (sup : Supply) (i : ℕ) : Ev → List SOp
+  | .read x => [.absorb x dsObserve]
+  | .sample _ => [.squeeze]
+  | .grind _ => [.nonce (sup.nonce i)]
+  | .commit .. => [.absorb (sup.half i).1 dsObserve, .absorb (sup.half i).2 dsObserve]
+  | .query _ => []
+
+theorem evOps_valid (sup : Supply) (i : ℕ) (e : Ev) : ∀ o ∈ evOps sup i e, o.Valid := by
+  have h1 : 0 < dsObserve ∧ dsObserve < 2 ^ 64 := by unfold dsObserve; omega
+  have h1' : dsObserve < 18446744073709551616 := by unfold dsObserve; omega
+  have h4 : 0 < dsPowNonce ∧ dsPowNonce < 2 ^ 64 := by unfold dsPowNonce; omega
+  cases e <;> simp [evOps, SOp.Valid, h1, h1']
+
+/-- **The sponge run along a history**, from the event at position `i`: the operations of each
+event in turn, on a permutation that logs its inputs. A Lean definition of the sponge's part of
+`Compile.run` (the events it follows are the ones `Compile.run` produces, `run_read_sponge` and
+its siblings below). -/
+def runHist (F : KeccakState → KeccakState) (sup : Supply) :
+    ℕ → List Ev → Sponge → StateM (List KeccakState) Sponge
+  | _, [], sp => pure sp
+  | i, e :: es, sp => do
+    let sp' ← runOps F (evOps sup i e) sp
+    runHist F sup (i + 1) es sp'
+
+theorem runHist_append (F : KeccakState → KeccakState) (sup : Supply) :
+    ∀ (h h' : List Ev) (i : ℕ) (sp : Sponge) (l : List KeccakState),
+      (runHist F sup i (h ++ h') sp).run l =
+        (runHist F sup (i + h.length) h' ((runHist F sup i h sp).run l).1).run
+          ((runHist F sup i h sp).run l).2
+  | [], h', i, sp, l => rfl
+  | e :: es, h', i, sp, l => by
+    have ih := runHist_append F sup es h' (i + 1) ((runOps F (evOps sup i e) sp).run l).1
+      ((runOps F (evOps sup i e) sp).run l).2
+    have : i + 1 + es.length = i + (e :: es).length := by simp; omega
+    rw [this] at ih
+    exact ih
+
+theorem runHist_single (F : KeccakState → KeccakState) (sup : Supply) (i : ℕ) (e : Ev) (sp : Sponge)
+    (l : List KeccakState) :
+    (runHist F sup i [e] sp).run l = (runOps F (evOps sup i e) sp).run l := rfl
+
+theorem absorb_ground (F : KeccakState → KeccakState) (sp : Sponge) (x : E) (t : Nat)
+    (l : List KeccakState) : ((absorb (logPerm F) sp x t).run l).1.ground = sp.ground := by
+  by_cases h : sp.pending.length = rateScalars
+  · rw [absorb_full F sp x t l h]
+  · rw [absorb_room F sp x t l h]
+
+theorem squeeze_ground_none (F : KeccakState → KeccakState) (sp : Sponge) (l : List KeccakState) :
+    ((squeeze (logPerm F) sp).run l).1.2.ground = none := by
+  rcases hg : sp.ground with _ | c
+  · unfold squeeze; simp only [hg]; exact hg
+  · rw [squeeze_ground F sp c l hg]
+
+theorem nonce_ground (F : KeccakState → KeccakState) (sp : Sponge) (n : E) (l : List KeccakState) :
+    ∃ c, ((absorbNonce (logPerm F) sp n).run l).1.2.ground = some c := ⟨_, rfl⟩
+
+theorem evOps_read_ground (F : KeccakState → KeccakState) (sup : Supply) (i : ℕ) (x : E)
+    (sp : Sponge) (l : List KeccakState) :
+    ((runOps F (evOps sup i (.read x)) sp).run l).1.ground = sp.ground :=
+  absorb_ground F sp x dsObserve l
+
+theorem evOps_commit_ground (F : KeccakState → KeccakState) (sup : Supply) (i : ℕ) (ht w : ℕ)
+    (W : Word) (sp : Sponge) (l : List KeccakState) :
+    ((runOps F (evOps sup i (.commit ht w W)) sp).run l).1.ground = sp.ground := by
+  show ((absorb (logPerm F) ((absorb (logPerm F) sp (sup.half i).1 dsObserve).run l).1
+      (sup.half i).2 dsObserve).run ((absorb (logPerm F) sp (sup.half i).1 dsObserve).run l).2).1.ground
+    = sp.ground
+  rw [absorb_ground, absorb_ground]
+
+theorem evOps_sample_ground (F : KeccakState → KeccakState) (sup : Supply) (i : ℕ) (c : E)
+    (sp : Sponge) (l : List KeccakState) :
+    ((runOps F (evOps sup i (.sample c)) sp).run l).1.ground = none :=
+  squeeze_ground_none F sp l
+
+/-- The invariant of the run along a history, by induction on it: the queue stays valid, and a
+challenge waits in the sponge only where the program's next node is a challenge (it is drawn by the
+grind's own permutation, and the verifier's runs reject an absorb while it waits). -/
+theorem runHist_inv (F : KeccakState → KeccakState) (sup : Supply) :
+    ∀ (h : List Ev) (P : VerifierProgram Bool) (q : VerifierProgram Bool) (i : ℕ) (sp : Sponge)
+      (l : List KeccakState), GrindThenSample P → ValidPending sp.pending →
+      (sp.ground = none ∨ ∃ k, P = .sample k) → P.after h = some q →
+      ValidPending ((runHist F sup i h sp).run l).1.pending ∧
+        (((runHist F sup i h sp).run l).1.ground = none ∨ ∃ k, q = .sample k)
+  | [], P, q, i, sp, l, _, hv, hg, hq => by
+    simp only [VerifierProgram.after, Option.some.injEq] at hq
+    subst hq
+    exact ⟨hv, hg⟩
+  | e :: es, P, q, i, sp, l, hG, hv, hg, hq => by
+    have hrun : (runHist F sup i (e :: es) sp).run l =
+        (runHist F sup (i + 1) es ((runOps F (evOps sup i e) sp).run l).1).run
+          ((runOps F (evOps sup i e) sp).run l).2 := rfl
+    obtain ⟨new, -, hv1, -⟩ := stream_from_blocks F (evOps sup i e) sp l (evOps_valid sup i e) hv
+    have step : ∀ Q : VerifierProgram Bool, Q.after es = some q → GrindThenSample Q →
+        (((runOps F (evOps sup i e) sp).run l).1.ground = none ∨ ∃ k, Q = .sample k) →
+        ValidPending ((runHist F sup i (e :: es) sp).run l).1.pending ∧
+          (((runHist F sup i (e :: es) sp).run l).1.ground = none ∨ ∃ k, q = .sample k) :=
+      fun Q hQ hGQ hg1 ↦ by
+        rw [hrun]
+        exact runHist_inv F sup es Q q (i + 1) _ _ hGQ hv1 hg1 hQ
+    cases P with
+    | ret a => simp [VerifierProgram.after] at hq
+    | fail => simp [VerifierProgram.after] at hq
+    | read k =>
+      have hg0 : sp.ground = none := hg.resolve_right (by rintro ⟨k', h'⟩; cases h')
+      cases e with
+      | read x =>
+        simp only [VerifierProgram.after] at hq
+        exact step (k x) hq (grindThenSample_after hG (l := [Ev.read x]) (by simp [VerifierProgram.after]))
+          (.inl (by rw [evOps_read_ground, hg0]))
+      | _ => simp [VerifierProgram.after] at hq
+    | sample k =>
+      cases e with
+      | sample c =>
+        simp only [VerifierProgram.after] at hq
+        exact step (k c) hq (grindThenSample_after hG (l := [Ev.sample c]) (by simp [VerifierProgram.after]))
+          (.inl (evOps_sample_ground F sup i c sp l))
+      | _ => simp [VerifierProgram.after] at hq
+    | grind b k =>
+      cases e with
+      | grind b' =>
+        simp only [VerifierProgram.after] at hq
+        split at hq
+        · rename_i hb
+          subst hb
+          have hk : ∃ k', k = .sample k' := hG [] b k rfl
+          exact step k hq (grindThenSample_after hG (l := [Ev.grind b]) (by simp [VerifierProgram.after]))
+            (.inr hk)
+        · simp at hq
+      | _ => simp [VerifierProgram.after] at hq
+    | commit ht w r k =>
+      have hg0 : sp.ground = none := hg.resolve_right (by rintro ⟨k', h'⟩; cases h')
+      cases e with
+      | commit ht' w' W =>
+        simp only [VerifierProgram.after] at hq
+        split at hq
+        · rename_i hc
+          obtain ⟨rfl, rfl⟩ := hc
+          exact step k hq (grindThenSample_after hG (l := [Ev.commit ht w W]) (by simp [VerifierProgram.after]))
+            (.inl (by rw [evOps_commit_ground, hg0]))
+        · simp at hq
+      | _ => simp [VerifierProgram.after] at hq
+    | query i' ps k =>
+      have hg0 : sp.ground = none := hg.resolve_right (by rintro ⟨k', h'⟩; cases h')
+      cases e with
+      | query rows =>
+        simp only [VerifierProgram.after] at hq
+        exact step (k rows) hq (grindThenSample_after hG (l := [Ev.query rows]) (by simp [VerifierProgram.after]))
+          (.inl hg0)
+      | _ => simp [VerifierProgram.after] at hq
+
+/-- A permutation input with a nonzero tag lane: some slot's fourth lane is nonzero. -/
+def TagLane (blk : KeccakState) : Prop := ∃ j, j < 4 ∧ Keccak.lane blk (4 * j + 3) ≠ 0
+
+/-- **L7. Every group of the verifier starts at a block with a nonzero tag lane**, against the sponge
+run the verifier performs. For every history `h ≠ []` on which `leanVmVerifierProgram` is
+`Reachable` and `Boundary h`, from any seed state, any permutation `F`, and any supply of the
+nonces and root halves the history does not record, `runHist` (the sponge's run along `h`, logging
+the permutation's inputs) ends with a valid queue, and:
+
+* if `h` ends in a scalar or a commitment, the queue is nonempty, no challenge waits, and the next
+  permutation, the one the group's first squeeze runs, takes `duplexInput sp`, whose tag lane is
+  nonzero;
+* if `h` ends in a proof of work, the last block logged is the permutation of the nonce, whose
+  output is the group's first challenge, and its tag lane is nonzero (the nonce's own, `4`). -/
+theorem group_start_along (F : KeccakState → KeccakState) (sup : Supply) (σ : KeccakState)
+    (bytecode : List K) (pd : Digest256) {h : List Ev}
+    (hr : (leanVmVerifierProgram bytecode pd).Reachable h) (hb : Boundary h) (hne : h ≠ []) :
+    ∃ sp l, (runHist F sup 0 h ⟨σ, [], none⟩).run [] = (sp, l) ∧ ValidPending sp.pending ∧
+      ((((∃ h' x, h = h' ++ [Ev.read x]) ∨ ∃ h' ht w W, h = h' ++ [Ev.commit ht w W]) ∧
+          sp.pending ≠ [] ∧ sp.ground = none ∧ TagLane (duplexInput sp) ∧
+          ((squeeze (logPerm F) sp).run l).2 = l ++ [duplexInput sp]) ∨
+        ((∃ h' b, h = h' ++ [Ev.grind b]) ∧ ∃ l' blk, l = l' ++ [blk] ∧ TagLane blk)) := by
+  rcases boundary_cases hb with rfl | ⟨h', e, rfl, he⟩
+  · exact (hne rfl).elim
+  have hG := grindThenSample_leanVmProgram bytecode pd
+  have hv0 : ValidPending ([] : List (E × Nat)) := ⟨by simp, by simp⟩
+  have hA := runHist_append F sup h' [e] 0 ⟨σ, [], none⟩ []
+  rcases hR : (runHist F sup 0 h' ⟨σ, [], none⟩).run [] with ⟨sp1, l1⟩
+  rw [hR] at hA
+  cases e with
+  | read x =>
+    obtain ⟨k, hk, -⟩ := reachable_read_inv hr
+    obtain ⟨hv1, hg1⟩ := runHist_inv F sup h' _ _ 0 ⟨σ, [], none⟩ [] hG hv0 (.inl rfl) hk
+    rw [hR] at hv1 hg1
+    have hv1' : ValidPending sp1.pending := hv1
+    have hg1' : sp1.ground = none :=
+      (show sp1.ground = none ∨ ∃ k', VerifierProgram.read k = .sample k' from hg1).resolve_right
+        (by rintro ⟨k', h'⟩; cases h')
+    obtain ⟨hvs, hne', hnz⟩ := group_start_block F (PMove.read x) sp1 l1 hv1'
+    have hgr : ((runOps F (evOps sup (0 + h'.length) (.read x)) sp1).run l1).1.ground = none := by
+      rw [evOps_read_ground, hg1']
+    refine ⟨_, _, hA, hvs, .inl ⟨.inl ⟨h', x, rfl⟩, hne', hgr, ?_, ?_⟩⟩
+    · exact hnz
+    · exact group_start_squeeze F _ _ hgr
+  | commit ht w W =>
+    obtain ⟨r, k, hk, -, -⟩ := reachable_commit_inv' hr
+    obtain ⟨hv1, hg1⟩ := runHist_inv F sup h' _ _ 0 ⟨σ, [], none⟩ [] hG hv0 (.inl rfl) hk
+    rw [hR] at hv1 hg1
+    have hv1' : ValidPending sp1.pending := hv1
+    have hg1' : sp1.ground = none :=
+      (show sp1.ground = none ∨ ∃ k', VerifierProgram.commit ht w r k = .sample k' from hg1).resolve_right
+        (by rintro ⟨k', h'⟩; cases h')
+    obtain ⟨hvs, hne', hnz⟩ := group_start_block F (PMove.commit (sup.half (0 + h'.length)).1
+      (sup.half (0 + h'.length)).2) sp1 l1 hv1'
+    have hgr : ((runOps F (evOps sup (0 + h'.length) (.commit ht w W)) sp1).run l1).1.ground = none := by
+      rw [evOps_commit_ground, hg1']
+    refine ⟨_, _, hA, hvs, .inl ⟨.inr ⟨h', ht, w, W, rfl⟩, hne', hgr, ?_, ?_⟩⟩
+    · exact hnz
+    · exact group_start_squeeze F _ _ hgr
+  | grind b =>
+    obtain ⟨k, hk, -⟩ := reachable_grind_inv hr
+    obtain ⟨hv1, -⟩ := runHist_inv F sup h' _ _ 0 ⟨σ, [], none⟩ [] hG hv0 (.inl rfl) hk
+    rw [hR] at hv1
+    have hv1' : ValidPending sp1.pending := hv1
+    set n := sup.nonce (0 + h'.length) with hn
+    have htag : 0 < dsPowNonce ∧ dsPowNonce < 2 ^ 64 := by unfold dsPowNonce; omega
+    obtain ⟨-, -, hv2, -⟩ := absorb_spec F sp1 n dsPowNonce l1 htag hv1'
+    have hne2 := absorb_pending_ne F sp1 n dsPowNonce l1
+    obtain ⟨-, -, hvs, -⟩ := nonce_spec F sp1 n l1 hv1'
+    refine ⟨_, _, hA, hvs, .inr ⟨⟨h', b, rfl⟩, ((absorb (logPerm F) sp1 n dsPowNonce).run l1).2,
+      duplexInput ((absorb (logPerm F) sp1 n dsPowNonce).run l1).1, ?_, ?_⟩⟩
+    · exact group_start_nonce F sp1 n l1
+    · exact lastBlock_tag_nonzero _ hv2 hne2
+  | sample c => exact he.elim
+  | query rows => exact he.elim
+
+/-! ### The operations of `evOps` are the ones `Compile.run` performs
+
+One equation per clause of the compiled reading `Compile.run` (`Statement/Verifier/Transcript.lean`),
+in any monad and for any permutation: at a node and an event, `run` updates the sponge by exactly
+the operations `evOps` lists, then continues. -/
+
+section RunClauses
+
+variable {α : Type} {m : Type → Type} [Monad m] (π : KeccakState → m KeccakState)
+
+theorem run_read_sponge (k : E → VerifierProgram α) (s : VerifierProgramState) {x : E}
+    {rest : Proof} (h : takeScalar s.proof = some (x, rest)) (hg : s.sponge.ground = none) :
+    Compile.run π (.read k) s = (do
+      let sponge ← absorb π s.sponge x dsObserve
+      let read := { s.read with scalars := s.read.scalars ++ [x] }
+      Compile.run π (k x) { s with sponge := sponge, proof := rest, read := read }) := by
+  simp [Compile.run, h, hg]
+
+theorem run_sample_sponge (k : E → VerifierProgram α) (s : VerifierProgramState) :
+    Compile.run π (.sample k) s = (do
+      let (c, sponge) ← squeeze π s.sponge
+      Compile.run π (k c) { s with sponge := sponge }) := rfl
+
+theorem run_grind_sponge (bits : ℕ) (k : VerifierProgram α) (s : VerifierProgramState) {n : E}
+    {rest : Proof} (h : takeScalar s.proof = some (n, rest)) (hg : s.sponge.ground = none) :
+    Compile.run π (.grind bits k) s = (do
+      let (pow, sponge) ← absorbNonce π s.sponge n
+      let read := { s.read with scalars := s.read.scalars ++ [n] }
+      if powOk bits pow then Compile.run π k { s with sponge := sponge, proof := rest, read := read }
+      else pure none) := by
+  simp [Compile.run, h, hg]
+
+theorem run_commit_sponge (ht w r : ℕ) (k : VerifierProgram α) (s : VerifierProgramState)
+    {x₀ x₁ : E} {rest₀ rest₁ : Proof} (h₀ : takeScalar s.proof = some (x₀, rest₀))
+    (h₁ : takeScalar rest₀ = some (x₁, rest₁)) (hg : s.sponge.ground = none) :
+    Compile.run π (.commit ht w r k) s = (do
+      let sponge ← absorb π s.sponge x₀ dsObserve
+      let sponge ← absorb π sponge x₁ dsObserve
+      let root := KeccakHash.digestFromHalves (x₀, x₁)
+      let read := { s.read with scalars := s.read.scalars ++ [x₀, x₁] }
+      let roots := s.roots ++ [(root, ht, w, r)]
+      Compile.run π k { s with sponge := sponge, proof := rest₁, roots := roots, read := read }) := by
+  simp [Compile.run, h₀, h₁, hg]
+
+end RunClauses
+
+end L7
+
 end
 
 end LeanVM.Protocol.PQBridge
