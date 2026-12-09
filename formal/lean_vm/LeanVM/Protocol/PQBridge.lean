@@ -22,6 +22,12 @@ import LeanVM.Protocol.EndToEnd.Sound.Runs
 * **L4** (`decodeBlock_duplexInput`, `stream_from_blocks`, `group_start_block`,
   `fits_leanVmVerifierProgram`): the sponge's block history, the group starts, and the program's
   skeleton.
+* **L6** (`first_commit_decomp`, `D_at_first_commit'`): a run's first commitment is preceded by
+  exactly a return of `readAnnouncedSizes`, so L3 needs no decomposition hypothesis.
+* **L7** (`runHist`, `group_start_along`, `run_*_sponge`): the sponge run along a history, and
+  every group of the verifier starts at a block with a nonzero tag lane.
+* **L8** (`KState`, `E`, `kstate_prover_move`, `kstate_group`, `kstate_accept_escape`): a
+  knowledge state function for the verifier and the three round-by-round clauses.
 -/
 
 namespace LeanVM.Protocol.PQBridge
@@ -738,33 +744,33 @@ end Program
 
 section L6
 
-/-- A program with no commitment and no opening anywhere in its tree: it only reads, draws, grinds,
-returns or fails. -/
-def NoCommit {α : Type} : VerifierProgram α → Prop
+/-- A program that only reads, returns or fails: no commitment, opening, challenge or proof of
+work anywhere in its tree. -/
+def ReadsOnly {α : Type} : VerifierProgram α → Prop
   | .ret _ => True
   | .fail => True
-  | .read k => ∀ x, NoCommit (k x)
-  | .sample k => ∀ c, NoCommit (k c)
-  | .grind _ k => NoCommit k
+  | .read k => ∀ x, ReadsOnly (k x)
+  | .sample _ => False
+  | .grind _ _ => False
   | .commit .. => False
   | .query .. => False
 
-theorem NoCommit.ret_ {α : Type} (a : α) : NoCommit (VerifierProgram.ret a) := trivial
+theorem ReadsOnly.ret_ {α : Type} (a : α) : ReadsOnly (VerifierProgram.ret a) := trivial
 
-theorem NoCommit.bind {α β : Type} (f : α → VerifierProgram β) (p : VerifierProgram α) :
-    NoCommit p → (∀ a, NoCommit (f a)) → NoCommit (p.bind f) := by
+theorem ReadsOnly.bind {α β : Type} (f : α → VerifierProgram β) (p : VerifierProgram α) :
+    ReadsOnly p → (∀ a, ReadsOnly (f a)) → ReadsOnly (p.bind f) := by
   induction p with
   | ret a => intro _ hf; exact hf a
   | fail => intro _ _; trivial
   | read k ih => intro hp hf x; exact ih x (hp x) hf
-  | sample k ih => intro hp hf x; exact ih x (hp x) hf
-  | grind b k ih => intro hp hf; exact ih hp hf
+  | sample k ih => intro hp; exact hp.elim
+  | grind b k ih => intro hp; exact hp.elim
   | commit h w r k ih => intro hp; exact hp.elim
   | query i ps k ih => intro hp; exact hp.elim
 
-/-- Nodes reached by a run of a no-commit program are no-commit. -/
-theorem NoCommit.after {α : Type} (l : List Ev) :
-    ∀ {p q : VerifierProgram α}, NoCommit p → p.after l = some q → NoCommit q := by
+/-- Nodes reached by a run of a reads-only program are reads-only. -/
+theorem ReadsOnly.after {α : Type} (l : List Ev) :
+    ∀ {p q : VerifierProgram α}, ReadsOnly p → p.after l = some q → ReadsOnly q := by
   induction l with
   | nil =>
     intro p q hp h
@@ -778,45 +784,56 @@ theorem NoCommit.after {α : Type} (l : List Ev) :
     | read k =>
       cases e <;> simp only [VerifierProgram.after, reduceCtorEq] at h
       exact ih (hp _) h
-    | sample k =>
-      cases e <;> simp only [VerifierProgram.after, reduceCtorEq] at h
-      exact ih (hp _) h
-    | grind b k =>
-      have hp' : NoCommit k := hp
-      cases e <;> simp only [VerifierProgram.after, reduceCtorEq] at h
-      split at h
-      · exact ih hp' h
-      · simp at h
+    | sample k => exact hp.elim
+    | grind b k => exact hp.elim
     | commit h w r k => exact hp.elim
     | query i ps k => exact hp.elim
 
-theorem noCommit_readScalars {n : ℕ} : NoCommit (VerifierProgram.readScalars n) := by
+/-- A run of a reads-only program has no commitment. -/
+theorem ReadsOnly.commits_nil {α : Type} (l : List Ev) :
+    ∀ {p q : VerifierProgram α}, ReadsOnly p → p.after l = some q → commits l = [] := by
+  induction l with
+  | nil => intro p q _ _; rfl
+  | cons e es ih =>
+    intro p q hp h
+    cases p with
+    | ret a => simp [VerifierProgram.after] at h
+    | fail => simp [VerifierProgram.after] at h
+    | read k =>
+      cases e <;> simp only [VerifierProgram.after, reduceCtorEq] at h
+      simpa [commits] using ih (hp _) h
+    | sample k => exact hp.elim
+    | grind b k => exact hp.elim
+    | commit h w r k => exact hp.elim
+    | query i ps k => exact hp.elim
+
+theorem readsOnly_readScalars {n : ℕ} : ReadsOnly (VerifierProgram.readScalars n) := by
   induction n with
   | zero => trivial
   | succ n ih =>
     simp only [VerifierProgram.readScalars, VerifierProgram.readScalar, VerifierProgram.bind_eq]
     intro x
-    exact NoCommit.bind (fun xs ↦ (pure (x :: xs) : VerifierProgram (List E))) _ ih
-      fun _ ↦ NoCommit.ret_ _
+    exact ReadsOnly.bind (fun xs ↦ (pure (x :: xs) : VerifierProgram (List E))) _ ih
+      fun _ ↦ ReadsOnly.ret_ _
 
-theorem noCommit_require {c : Prop} [Decidable c] : NoCommit (VerifierProgram.require c) := by
+theorem readsOnly_require {c : Prop} [Decidable c] : ReadsOnly (VerifierProgram.require c) := by
   unfold VerifierProgram.require
   split <;> trivial
 
-theorem noCommit_liftOption {α : Type} (o : Option α) : NoCommit (Verifier.liftOption o) := by
+theorem readsOnly_liftOption {α : Type} (o : Option α) : ReadsOnly (Verifier.liftOption o) := by
   cases o <;> trivial
 
 /-- **The announced sizes' phase passes only through reads.** `readAnnouncedSizes` reads eight
 scalars, checks them, builds the layout, and returns: no commitment, opening, challenge or proof of
 work. -/
-theorem noCommit_readAnnouncedSizes (bytecode : List K) : NoCommit (readAnnouncedSizes bytecode) := by
+theorem readsOnly_readAnnouncedSizes (bytecode : List K) : ReadsOnly (readAnnouncedSizes bytecode) := by
   unfold readAnnouncedSizes
   simp only [VerifierProgram.bind_eq]
-  refine NoCommit.bind _ _ noCommit_readScalars fun a ↦ ?_
-  refine NoCommit.bind _ _ noCommit_require fun _ ↦ ?_
-  refine NoCommit.bind _ _ noCommit_require fun _ ↦ ?_
-  refine NoCommit.bind _ _ (noCommit_liftOption _) fun _ ↦ ?_
-  exact NoCommit.bind _ _ noCommit_require fun _ ↦ NoCommit.ret_ _
+  refine ReadsOnly.bind _ _ readsOnly_readScalars fun a ↦ ?_
+  refine ReadsOnly.bind _ _ readsOnly_require fun _ ↦ ?_
+  refine ReadsOnly.bind _ _ readsOnly_require fun _ ↦ ?_
+  refine ReadsOnly.bind _ _ (readsOnly_liftOption _) fun _ ↦ ?_
+  exact ReadsOnly.bind _ _ readsOnly_require fun _ ↦ ReadsOnly.ret_ _
 
 /-- A history with no commitment has no commitment event. -/
 theorem commits_eq_nil_of_mem : ∀ {l : List Ev}, commits l = [] →
@@ -853,7 +870,7 @@ variable (O : OpeningIface) (prog : LeanIsaProgram) (input : PublicInput)
 /-- **L6. A first commitment's history is a return of `readAnnouncedSizes`.** If `h ++ [commit W]`
 is a run of the verifier and `h` has no commitment, then `readAnnouncedSizes` returns after `h`.
 The verifier's tree starts with `readAnnouncedSizes` (a `bind`); a node of the bind is either one
-of `readAnnouncedSizes` (never a commitment: `noCommit_readAnnouncedSizes`), or a node of what
+of `readAnnouncedSizes` (never a commitment: `readsOnly_readAnnouncedSizes`), or a node of what
 follows a return, and the first node after that return is the root's commitment, which
 `h`'s events would have to contain. -/
 theorem first_commit_decomp {h : List Ev} {ht w : ℕ} {W : Word}
@@ -866,7 +883,7 @@ theorem first_commit_decomp {h : List Ev} {ht w : ℕ} {W : Word}
   simp only [VerifierProgram.bind_eq, VerifierProgram.bind_assoc] at hafter
   rcases VerifierProgram.after_bind_cases _ hafter with ⟨q, hq, hbind⟩ | ⟨a, l₁, l₂, rfl, h1, h2, h3⟩
   · -- inside `readAnnouncedSizes`
-    have hnc := NoCommit.after _ (noCommit_readAnnouncedSizes (bytecodeWords prog)) hq
+    have hnc := ReadsOnly.after _ (readsOnly_readAnnouncedSizes (bytecodeWords prog)) hq
     cases q with
     | ret a => exact ⟨a, hq⟩
     | fail => simp [VerifierProgram.bind] at hbind
@@ -1183,6 +1200,464 @@ theorem run_commit_sponge (ht w r : ℕ) (k : VerifierProgram α) (s : VerifierP
 end RunClauses
 
 end L7
+
+/-! ## L8: a knowledge state function for the leanVM verifier -/
+
+section L8
+
+variable (O : OpeningIface) (prog : LeanIsaProgram) (input : PublicInput)
+
+/-- The verifier's program. -/
+abbrev Pv : VerifierProgram Bool :=
+  leanVmVerifierProgram (bytecodeWords prog) (publicInputDigest input)
+
+/-- A witness of the leanISA relation: the sizes and a stack on them (`extractStack`'s type). -/
+abbrev Wit := Σ s : Sizes, Column (leanIsaμ prog s)
+
+/-- **`(x, w) ∈ R`**: the stack satisfies the leanISA relation at its sizes. -/
+def RelW (w : Wit prog) : Prop := M3Holds (leanIsaInstance prog w.1) input w.2
+
+/-- A challenge event: a sample or an opening. -/
+def IsChallenge : Ev → Prop
+  | .sample _ => True
+  | .query _ => True
+  | _ => False
+
+/-- **`Good W`**, on a history: the sizes it announced and the word `W` of its first commitment
+have a candidate of `W` at level 0's threshold that satisfies the leanISA relation. -/
+def Good (h : List Ev) : Prop :=
+  ∃ s ρ W, announced prog h = some (s, ρ) ∧ firstWord h = some W ∧
+    ∃ q ∈ Candidates (leanIsaμ prog s) ρ (O.thr₀ (leanIsaμ prog s) ρ) W,
+      M3Holds (leanIsaInstance prog s) input q
+
+open Classical in
+/-- **The Lean extractor, on a history**: the candidate `extractStack` picks (a classical choice),
+if the history's first commitment has one satisfying the relation. -/
+noncomputable def extractHist (h : List Ev) : Option (Wit prog) :=
+  match announced prog h, firstWord h with
+  | some (s, ρ), some W =>
+    if hq : ∃ q ∈ Candidates (leanIsaμ prog s) ρ (O.thr₀ (leanIsaμ prog s) ρ) W,
+        M3Holds (leanIsaInstance prog s) input q then
+      some ⟨s, hq.choose⟩
+    else none
+  | _, _ => none
+
+/-- **`E`**: the extracted witness where there is one, and the given one otherwise. Before the
+first commitment it is the identity (`extractHist` is `none` there); from it on it is the
+extracted stack of the history's first commitment, the same along every extension. -/
+noncomputable def E (h : List Ev) (w : Wit prog) : Wit prog := (extractHist O prog input h).getD w
+
+open Classical in
+/-- **`KState`**, on a history and a witness:
+
+* before the first commitment, `(x, w) ∈ R`;
+* from the first commitment to the first challenge, `(x, w) ∈ R ∧ Good W`;
+* on a full history that has had a challenge, the verdict (`accept`);
+* on a longer partial history, `Good W ∨ ¬ D h`. -/
+noncomputable def KState (h : List Ev) (w : Wit prog) : Prop :=
+  if commits h = [] then RelW prog input w
+  else if ∀ e ∈ h, ¬ IsChallenge e then RelW prog input w ∧ Good O prog input h
+  else if ∃ b, (Pv prog input).after h = some (.ret b) then
+    (Pv prog input).after h = some (.ret true)
+  else Good O prog input h ∨ ¬ (stmtCert O prog input).D h
+
+/-! ### The first commitment, and what stays fixed after it -/
+
+theorem announced_spec {h : List Ev} {p : Sizes × ℕ} (hann : announced prog h = some p) :
+    ∃ l₁, l₁ <+: h ∧ (readAnnouncedSizes (bytecodeWords prog)).after l₁ =
+      some (.ret (verifierLayout prog p.1, p.2)) := by
+  unfold announced at hann
+  split at hann
+  · rename_i hex
+    obtain rfl := Option.some.inj hann
+    exact hex.choose_spec
+  · simp at hann
+
+theorem announced_append {h : List Ev} {p : Sizes × ℕ} (hann : announced prog h = some p)
+    (t : List Ev) : announced prog (h ++ t) = some p := by
+  obtain ⟨l₁, hpre, hl₁⟩ := announced_spec prog hann
+  exact announced_eq prog (hpre.trans (List.prefix_append _ _)) hl₁ rfl
+
+/-- The sizes of a history that has a commitment are those of any prefix of it that has one:
+`readAnnouncedSizes` returns before the first commitment. -/
+theorem announced_of_append {h t : List Ev} {p : Sizes × ℕ} (hc : commits h ≠ [])
+    (hann : announced prog (h ++ t) = some p) : announced prog h = some p := by
+  obtain ⟨l₁, hpre, hl₁⟩ := announced_spec prog hann
+  have hl₁c : commits l₁ = [] := ReadsOnly.commits_nil l₁ (readsOnly_readAnnouncedSizes _) hl₁
+  have hpre' : l₁ <+: h := by
+    rcases le_total l₁.length h.length with hle | hle
+    · exact List.prefix_of_prefix_length_le hpre (List.prefix_append h t) hle
+    · obtain ⟨u, rfl⟩ := List.prefix_of_prefix_length_le (List.prefix_append h t) hpre hle
+      rw [Compile.commits_append] at hl₁c
+      exact absurd (List.append_eq_nil_iff.1 hl₁c).1 hc
+  exact announced_eq prog hpre' hl₁ rfl
+
+theorem firstWord_append_ne {h : List Ev} (hc : commits h ≠ []) (t : List Ev) :
+    firstWord (h ++ t) = firstWord h := by
+  unfold firstWord
+  rw [Compile.commits_append]
+  rcases hcs : commits h with _ | ⟨c, cs⟩
+  · exact absurd hcs hc
+  · rfl
+
+/-- **`Good` is fixed from the first commitment on.** -/
+theorem good_append {h : List Ev} (hc : commits h ≠ []) (t : List Ev) :
+    Good O prog input (h ++ t) ↔ Good O prog input h := by
+  constructor
+  · rintro ⟨s, ρ, W, hann, hfw, q, hq, hM⟩
+    exact ⟨s, ρ, W, announced_of_append prog hc hann, by rwa [firstWord_append_ne hc] at hfw,
+      q, hq, hM⟩
+  · rintro ⟨s, ρ, W, hann, hfw, q, hq, hM⟩
+    exact ⟨s, ρ, W, announced_append prog hann t, firstWord_append hfw t, q, hq, hM⟩
+
+/-- **The extractor's witness satisfies the relation where `Good` holds.** -/
+theorem relW_E_of_good {h : List Ev} (hg : Good O prog input h) (w : Wit prog) :
+    RelW prog input (E O prog input h w) := by
+  obtain ⟨s, ρ, W, hann, hfw, hq⟩ := hg
+  simp only [E, extractHist, hann, hfw, hq, ↓reduceDIte, Option.getD_some]
+  exact hq.choose_spec.2
+
+/-! ### No challenge before the first commitment -/
+
+theorem commitStack_bind_not_challenge (logN ρ lanes : ℕ) (f : Unit → VerifierProgram Bool) :
+    ¬ ((∃ k, (commitStack logN ρ lanes).bind f = .sample k) ∨
+      ∃ i ps k, (commitStack logN ρ lanes).bind f = .query i ps k) := by
+  unfold commitStack
+  simp only [VerifierProgram.bind_eq]
+  rcases hl : Whir.ladder logN ρ with _ | _ | ⟨level, rest⟩ <;>
+    simp [Verifier.liftOption, VerifierProgram.bind, VerifierProgram.readCommitment]
+
+/-- **No group before the first commitment**: along a history with no commitment, the verifier's
+next node is no challenge and no opening (it reads the sizes, then commits). -/
+theorem node_at_C0 {h : List Ev} {p : VerifierProgram Bool}
+    (hafter : (Pv prog input).after h = some p) (hc : commits h = []) :
+    ¬ ((∃ k, p = .sample k) ∨ ∃ i ps k, p = .query i ps k) := by
+  unfold Pv at hafter
+  rw [leanVmVerifierProgram_eq, vePre] at hafter
+  simp only [VerifierProgram.bind_eq, VerifierProgram.bind_assoc] at hafter
+  rcases VerifierProgram.after_bind_cases _ hafter with ⟨q, hq, rfl⟩ | ⟨a, l₁, l₂, rfl, h1, h2, h3⟩
+  · have hro := ReadsOnly.after _ (readsOnly_readAnnouncedSizes (bytecodeWords prog)) hq
+    cases q with
+    | ret a => exact commitStack_bind_not_challenge a.1.stackLog a.2 a.1.stackLanes _
+    | fail => rintro (⟨k, hk⟩ | ⟨i, ps, k, hk⟩) <;> simp [VerifierProgram.bind] at hk
+    | read k' => rintro (⟨k, hk⟩ | ⟨i, ps, k, hk⟩) <;> simp [VerifierProgram.bind] at hk
+    | sample k' => exact hro.elim
+    | grind b k' => exact hro.elim
+    | commit a b c d => exact hro.elim
+    | query a b c => exact hro.elim
+  · obtain ⟨e, es, rfl⟩ := List.exists_cons_of_ne_nil h2
+    obtain ⟨ht', w', W', rfl⟩ := commitStack_bind_after_cons h3
+    simp [Compile.commits_append, commits] at hc
+
+/-- Before the first commitment of a run, no challenge has been made. -/
+theorem no_challenge_C0 {h : List Ev} (hr : (Pv prog input).Reachable h) (hc : commits h = []) :
+    ∀ e ∈ h, ¬ IsChallenge e := by
+  induction hr with
+  | nil => simp
+  | @read h k x hr' hk ih =>
+    have hc' : commits h = [] := by simpa [Compile.commits_append, commits] using hc
+    intro e he
+    rcases List.mem_append.1 he with he | he
+    · exact ih hc' e he
+    · simp at he; subst he; simp [IsChallenge]
+  | @sample h k c hr' hk ih =>
+    have hc' : commits h = [] := by simpa [Compile.commits_append, commits] using hc
+    exact ((node_at_C0 prog input hk hc') (.inl ⟨k, rfl⟩)).elim
+  | @grind h b k hr' hk ih =>
+    have hc' : commits h = [] := by simpa [Compile.commits_append, commits] using hc
+    intro e he
+    rcases List.mem_append.1 he with he | he
+    · exact ih hc' e he
+    · simp at he; subst he; simp [IsChallenge]
+  | @commit h ht w r k word hr' hk hw ih =>
+    simp [Compile.commits_append, commits] at hc
+  | @query h i ps k rows hr' hk hans ih =>
+    have hc' : commits h = [] := by simpa [Compile.commits_append, commits] using hc
+    exact ((node_at_C0 prog input hk hc') (.inr ⟨i, ps, k, rfl⟩)).elim
+
+/-- **Doom holds from the first commitment to the first challenge**: the doom at the first
+commitment (`D_at_first_commit'`) is kept by the prover moves that follow it. -/
+theorem doom_C1 {h : List Ev} (hr : (Pv prog input).Reachable h) (hc : commits h ≠ [])
+    (hnc : ∀ e ∈ h, ¬ IsChallenge e) : (stmtCert O prog input).D h := by
+  induction hr with
+  | nil => exact absurd rfl hc
+  | @read h k x hr' hk ih =>
+    have hc' : commits h ≠ [] := by simpa [Compile.commits_append, commits] using hc
+    exact (stmtCert O prog input).read x hr' hk
+      (ih hc' fun e he ↦ hnc e (List.mem_append_left _ he))
+  | @sample h k c hr' hk ih => exact ((hnc (Ev.sample c) (by simp)) trivial).elim
+  | @grind h b k hr' hk ih =>
+    have hc' : commits h ≠ [] := by simpa [Compile.commits_append, commits] using hc
+    exact (stmtCert O prog input).grind hr' hk
+      (ih hc' fun e he ↦ hnc e (List.mem_append_left _ he))
+  | @commit h ht w r k word hr' hk hw ih =>
+    by_cases hc0 : commits h = []
+    · exact D_at_first_commit' O prog input (.commit word hr' hk hw) hc0
+    · exact (stmtCert O prog input).commit word hr' hk hw
+        (ih hc0 fun e he ↦ hnc e (List.mem_append_left _ he))
+  | @query h i ps k rows hr' hk hans ih => exact ((hnc (Ev.query rows) (by simp)) trivial).elim
+
+/-! ### (c) The verdict -/
+
+/-- **An accepting history without a good candidate is not doomed**, on a history: `final`, then
+`goodRun_cand`, the same two steps as `no_candidate_not_doomed_accept`, with `Good` read off the
+history in place of the decomposition at the first commitment. -/
+theorem accept_not_doomed_of_not_good {h : List Ev} (hr : (Pv prog input).Reachable h)
+    (hacc : (Pv prog input).after h = some (.ret true)) (hng : ¬ Good O prog input h) :
+    ¬ (stmtCert O prog input).D h := fun hD ↦ by
+  obtain ⟨s, ρ, W, -, hann, hfw, q, hq, hM⟩ :=
+    goodRun_cand O prog input hacc ((stmtCert O prog input).final hr hacc hD)
+  exact hng ⟨s, ρ, W, hann, hfw, q, hq, hM⟩
+
+/-- The same, from the decomposition at the first commitment, through
+`no_candidate_not_doomed_accept` itself: no candidate of `W` satisfies the relation. -/
+theorem accept_not_doomed_of_not_good' {l₁ t : List Ev} {a : Verifier.Layout × ℕ} {ht w : ℕ}
+    {W : Word} {s : Sizes}
+    (hl₁ : (readAnnouncedSizes (bytecodeWords prog)).after l₁ = some (.ret a))
+    (ha : a.1 = verifierLayout prog s)
+    (hng : ¬ Good O prog input (l₁ ++ [Ev.commit ht w W] ++ t))
+    (hr : (Pv prog input).Reachable (l₁ ++ [Ev.commit ht w W] ++ t))
+    (hacc : (Pv prog input).after (l₁ ++ [Ev.commit ht w W] ++ t) = some (.ret true)) :
+    ¬ (stmtCert O prog input).D (l₁ ++ [Ev.commit ht w W] ++ t) := by
+  refine no_candidate_not_doomed_accept O prog input hl₁ ha (fun q hq hM ↦ hng ?_) hr hacc
+  have hpre : l₁ <+: l₁ ++ [Ev.commit ht w W] ++ t := ⟨[Ev.commit ht w W] ++ t, by simp⟩
+  have hfw0 : firstWord (l₁ ++ [Ev.commit ht w W]) = some W := by
+    obtain ⟨s₀, -, hreads⟩ := good_of_readSizes (prog := prog) hl₁
+    have hc : commits [Ev.commit ht w W] = [(ht, w, W)] := rfl
+    unfold firstWord
+    rw [commits_append_hist, hreads, commits_map_read, hc]
+    rfl
+  exact ⟨s, a.2, W, announced_eq prog hpre hl₁ ha, firstWord_append hfw0 t, q, hq, hM⟩
+
+/-! ### The escape probability, compared -/
+
+open Classical in
+/-- At a node where `esc` stops (a prover move, or an accepting return) it is the indicator of
+leaving `D`. -/
+def IsLeaf : VerifierProgram Bool → Prop
+  | .read _ => True
+  | .grind _ _ => True
+  | .commit .. => True
+  | .ret b => b = true
+  | _ => False
+
+open Classical in
+theorem esc_leaf (D : List Ev → Prop) (h : List Ev) {p : VerifierProgram Bool} (hp : IsLeaf p) :
+    esc D h p = if D h then 0 else 1 := by
+  cases p with
+  | ret b =>
+    cases b
+    · simp [IsLeaf] at hp
+    · simp [esc]
+  | fail => exact hp.elim
+  | read k => simp [esc]
+  | sample k => exact hp.elim
+  | grind b k => simp [esc]
+  | commit ht w r k => simp [esc]
+  | query i ps k => exact hp.elim
+
+/-- **A pointwise comparison of leaves compares the escapes.** If the leaves reached by the group's
+challenges and openings leave `D'` whenever they leave `D`, the escape from `D'` is at most the
+escape from `D`: the probability is a sum over the same runs. `Inv` holds along the group (it is
+kept by every event). -/
+theorem esc_mono {P : VerifierProgram Bool} (D D' Inv : List Ev → Prop)
+    (hInv : ∀ h e, Inv h → Inv (h ++ [e]))
+    (hleaf : ∀ h' p', Inv h' → P.Reachable h' → P.after h' = some p' → IsLeaf p' → D h' → D' h') :
+    ∀ (p : VerifierProgram Bool) (h : List Ev), Inv h → P.Reachable h → P.after h = some p →
+      esc D' h p ≤ esc D h p := by
+  intro p
+  induction p with
+  | ret b =>
+    intro h hI hr ha
+    cases b
+    · simp [esc]
+    · rw [esc_leaf D' h (by simp [IsLeaf]), esc_leaf D h (by simp [IsLeaf])]
+      have := hleaf h _ hI hr ha (by simp [IsLeaf])
+      split_ifs <;> simp_all
+  | fail => intro h _ _ _; simp [esc]
+  | read k ih =>
+    intro h hI hr ha
+    rw [esc_leaf D' h (by simp [IsLeaf]), esc_leaf D h (by simp [IsLeaf])]
+    have := hleaf h _ hI hr ha (by simp [IsLeaf])
+    split_ifs <;> simp_all
+  | grind b k ih =>
+    intro h hI hr ha
+    rw [esc_leaf D' h (by simp [IsLeaf]), esc_leaf D h (by simp [IsLeaf])]
+    have := hleaf h _ hI hr ha (by simp [IsLeaf])
+    split_ifs <;> simp_all
+  | commit ht w r k ih =>
+    intro h hI hr ha
+    rw [esc_leaf D' h (by simp [IsLeaf]), esc_leaf D h (by simp [IsLeaf])]
+    have := hleaf h _ hI hr ha (by simp [IsLeaf])
+    split_ifs <;> simp_all
+  | sample k ih =>
+    intro h hI hr ha
+    rw [esc_sample, esc_sample]
+    gcongr with c _
+    refine ih c _ (hInv _ _ hI) (.sample c hr ha) ?_
+    rw [VerifierProgram.after_append_single _ ha]
+    simp [VerifierProgram.after]
+  | query i ps k ih =>
+    intro h hI hr ha
+    rw [esc_query, esc_query]
+    rcases hans : answer h i ps with _ | rows
+    · simp
+    · simp only
+      refine ih rows _ (hInv _ _ hI) (.query hr ha hans) ?_
+      rw [VerifierProgram.after_append_single _ ha]
+      simp [VerifierProgram.after]
+
+/-- **The first step of a group** (a challenge or an opening) establishes `Inv`, and the comparison
+holds from the group's start. -/
+theorem esc_chal_mono {P : VerifierProgram Bool} (D D' Inv : List Ev → Prop)
+    (hInv : ∀ h e, Inv h → Inv (h ++ [e]))
+    (hleaf : ∀ h' p', Inv h' → P.Reachable h' → P.after h' = some p' → IsLeaf p' → D h' → D' h')
+    {h : List Ev} {p : VerifierProgram Bool} (hr : P.Reachable h) (ha : P.after h = some p)
+    (hq : (∃ k, p = .sample k) ∨ ∃ i ps k, p = .query i ps k)
+    (hInv0 : ∀ e, IsChallenge e → Inv (h ++ [e])) : esc D' h p ≤ esc D h p := by
+  rcases hq with ⟨k, rfl⟩ | ⟨i, ps, k, rfl⟩
+  · rw [esc_sample, esc_sample]
+    gcongr with c _
+    refine esc_mono D D' Inv hInv hleaf (k c) _ (hInv0 _ trivial) (.sample c hr ha) ?_
+    rw [VerifierProgram.after_append_single _ ha]
+    simp [VerifierProgram.after]
+  · rw [esc_query, esc_query]
+    rcases hans : answer h i ps with _ | rows
+    · simp
+    · simp only
+      refine esc_mono D D' Inv hInv hleaf (k rows) _ (hInv0 _ trivial) (.query hr ha hans) ?_
+      rw [VerifierProgram.after_append_single _ ha]
+      simp [VerifierProgram.after]
+
+/-! ### The three clauses -/
+
+/-- **(a) Prover moves keep `KState = 0`.** For every witness, a move the verifier expects that
+keeps the run reachable. The step from the first commitment to the first challenge stays inside
+`(x, w) ∈ R ∧ Good W`; afterwards `Good W ∨ ¬ D`, where doom is kept by the move
+(`prover_move_keeps_doom`) and an accepting return from doom is a good run
+(`accept_not_doomed_of_not_good`). -/
+theorem kstate_prover_move {h : List Ev} {e : Ev} (hr : (Pv prog input).Reachable h)
+    (hr' : (Pv prog input).Reachable (h ++ [e])) (he : IsProverMove e) (w : Wit prog)
+    (h0 : ¬ KState O prog input h w) : ¬ KState O prog input (h ++ [e]) w := by
+  have hnce : ¬ IsChallenge e := by cases e <;> simp_all [IsProverMove, IsChallenge]
+  have hch : ∀ e' ∈ h ++ [e], IsChallenge e' → e' ∈ h := by
+    intro e' he' hce
+    rcases List.mem_append.1 he' with h1 | h1
+    · exact h1
+    · simp at h1; rw [h1] at hce; exact absurd hce hnce
+  have hcm : commits (h ++ [e]) = commits h ++ commits [e] := Compile.commits_append _ _
+  unfold KState at h0 ⊢
+  by_cases hc : commits h = []
+  · simp only [hc, ↓reduceIte] at h0
+    have hnc := no_challenge_C0 prog input hr hc
+    have hnc' : ∀ e' ∈ h ++ [e], ¬ IsChallenge e' := by
+      intro e' he' hce
+      exact hnc e' (hch e' he' hce) hce
+    by_cases hc' : commits (h ++ [e]) = []
+    · rw [ite_eq_left_of_eq_true _ _ (eq_true hc')]; exact h0
+    · rw [ite_eq_right_of_eq_false _ _ (eq_false hc'), ite_eq_left_of_eq_true _ _ (eq_true hnc')]
+      exact fun hh ↦ h0 hh.1
+  · simp only [hc, ↓reduceIte] at h0
+    have hc' : commits (h ++ [e]) ≠ [] := by
+      rw [hcm]; intro h1; exact hc (List.append_eq_nil_iff.1 h1).1
+    simp only [show ¬ commits (h ++ [e]) = [] from hc', ↓reduceIte]
+    have hgood := good_append O prog input hc [e]
+    by_cases hnc : ∀ e' ∈ h, ¬ IsChallenge e'
+    · rw [ite_eq_left_of_eq_true _ _ (eq_true hnc)] at h0
+      have hnc' : ∀ e' ∈ h ++ [e], ¬ IsChallenge e' := by
+        intro e' he' hce
+        exact hnc e' (hch e' he' hce) hce
+      rw [ite_eq_left_of_eq_true _ _ (eq_true hnc')]
+      exact fun hh ↦ h0 ⟨hh.1, hgood.1 hh.2⟩
+    · rw [ite_eq_right_of_eq_false _ _ (eq_false hnc)] at h0
+      have hnc' : ¬ ∀ e' ∈ h ++ [e], ¬ IsChallenge e' := by
+        intro hall
+        apply hnc
+        intro e' he1 hce
+        exact hall e' (List.mem_append_left _ he1) hce
+      rw [ite_eq_right_of_eq_false _ _ (eq_false hnc')]
+      -- the program is at a prover move at `h`, so it has not returned
+      have hnf : ¬ ∃ b, (Pv prog input).after h = some (.ret b) := by
+        rintro ⟨b, hb⟩
+        cases e with
+        | read x => obtain ⟨k, hk, -⟩ := reachable_read_inv hr'; rw [hb] at hk; cases hk
+        | grind b' => obtain ⟨k, hk, -⟩ := reachable_grind_inv hr'; rw [hb] at hk; cases hk
+        | commit ht w' W => obtain ⟨r, k, hk, -, -⟩ := reachable_commit_inv' hr'; rw [hb] at hk; cases hk
+        | sample c => exact he.elim
+        | query rows => exact he.elim
+      simp only [hnf, ↓reduceIte] at h0
+      have hng : ¬ Good O prog input h := fun hg ↦ h0 (.inl hg)
+      have hD : (stmtCert O prog input).D h := by
+        by_contra hnd; exact h0 (.inr hnd)
+      have hD' := prover_move_keeps_doom (stmtCert O prog input) he hr' hD
+      have hng' : ¬ Good O prog input (h ++ [e]) := fun hg ↦ hng (hgood.1 hg)
+      by_cases hF : ∃ b, (Pv prog input).after (h ++ [e]) = some (.ret b)
+      · simp only [hF, ↓reduceIte]
+        intro hacc
+        exact accept_not_doomed_of_not_good O prog input hr' hacc hng' hD'
+      · simp only [hF, ↓reduceIte]
+        exact fun hh ↦ hh.elim hng' (fun hnd ↦ hnd hD')
+
+/-- **(b) A group moves `KState` from `0` to `1` with probability at most `ε h`.** At a reachable
+boundary history `h` where the verifier draws a challenge or opens rows, from a witness `w` the
+extractor `E` replaces (by the stack of the first commitment where it has one), the probability,
+over the group's uniform challenges, of reaching the next prover move, or the verdict, with
+`KState = 1`, given `KState = 0` at `h`, is at most the certificate's `ε h`: `esc` for the
+indicator of `¬ KState` (a decreasing leaf test), compared with `esc` for the doom predicate
+(`esc_chal_mono`), which `group_escape` bounds. -/
+theorem kstate_group {h : List Ev} {p : VerifierProgram Bool}
+    (hr : (Pv prog input).Reachable h) (hb : Boundary h) (hp : (Pv prog input).after h = some p)
+    (hq : (∃ k, p = .sample k) ∨ ∃ i ps k, p = .query i ps k) (w : Wit prog)
+    (h0 : ¬ KState O prog input h (E O prog input h w)) :
+    esc (fun h' ↦ ¬ KState O prog input h' (E O prog input h w)) h p ≤
+      (stmtCert O prog input).ε h := by
+  have hc : commits h ≠ [] := fun hc ↦ node_at_C0 prog input hp hc hq
+  have key : ¬ Good O prog input h ∧ (stmtCert O prog input).D h := by
+    unfold KState at h0
+    simp only [hc, ↓reduceIte] at h0
+    by_cases hnc : ∀ e ∈ h, ¬ IsChallenge e
+    · rw [ite_eq_left_of_eq_true _ _ (eq_true hnc)] at h0
+      exact ⟨fun hg ↦ h0 ⟨relW_E_of_good O prog input hg w, hg⟩, doom_C1 O prog input hr hc hnc⟩
+    · rw [ite_eq_right_of_eq_false _ _ (eq_false hnc)] at h0
+      have hnf : ¬ ∃ b, (Pv prog input).after h = some (.ret b) := by
+        rintro ⟨b, hb⟩
+        rw [hp] at hb
+        obtain rfl := Option.some.inj hb
+        rcases hq with ⟨k, hk⟩ | ⟨i, ps, k, hk⟩ <;> cases hk
+      simp only [hnf, ↓reduceIte] at h0
+      exact ⟨fun hg ↦ h0 (.inl hg), by by_contra hnd; exact h0 (.inr hnd)⟩
+  refine le_trans ?_ (group_escape (stmtCert O prog input) hr hb hp hq key.2)
+  refine esc_chal_mono (stmtCert O prog input).D
+    (fun h' ↦ ¬ KState O prog input h' (E O prog input h w))
+    (fun h' ↦ ∃ t, h' = h ++ t ∧ ∃ e ∈ t, IsChallenge e) ?_ ?_ hr hp hq ?_
+  · rintro h' e ⟨t, rfl, e', he', hce⟩
+    exact ⟨t ++ [e], by simp, e', List.mem_append_left _ he', hce⟩
+  · rintro h' p' ⟨t, rfl, e, het, hce⟩ hr' hp' - hD'
+    have hc' : commits (h ++ t) ≠ [] := by
+      rw [Compile.commits_append]; intro h1; exact hc (List.append_eq_nil_iff.1 h1).1
+    have hng' : ¬ Good O prog input (h ++ t) := fun hg ↦ key.1 ((good_append O prog input hc t).1 hg)
+    unfold KState
+    simp only [hc', show ¬ ∀ e' ∈ h ++ t, ¬ IsChallenge e' from fun hn ↦ hn e (List.mem_append_right _ het) hce, ↓reduceIte]
+    by_cases hF : ∃ b, (Pv prog input).after (h ++ t) = some (.ret b)
+    · simp only [hF, ↓reduceIte]
+      intro hacc
+      exact accept_not_doomed_of_not_good O prog input hr' hacc hng' hD'
+    · simp only [hF, ↓reduceIte]
+      intro hK
+      exact hK.elim hng' (fun hnd ↦ hnd hD')
+  · intro e he
+    exact ⟨[e], rfl, e, by simp, he⟩
+
+/-- **(c) The last group's bad event is an escape.** A full history that accepts, whose first
+commitment has no good candidate, is not doomed: the accepting return that would take `KState`
+from `0` to `1` leaves `D`, which is the event the last group's `ε` already bounds
+(`kstate_group` at a leaf `ret true`). -/
+theorem kstate_accept_escape {h : List Ev} (hr : (Pv prog input).Reachable h)
+    (hacc : (Pv prog input).after h = some (.ret true)) (hng : ¬ Good O prog input h) :
+    ¬ (stmtCert O prog input).D h :=
+  accept_not_doomed_of_not_good O prog input hr hacc hng
+
+end L8
 
 end
 
