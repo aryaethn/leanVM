@@ -1,11 +1,8 @@
 /-
   LeanVM.Protocol.PQBridge.Run
 
-  The whole-run correspondence between the compiled verifier's run and the bridge's sponge
-  run along a history (`PQBridge.runHist`): the supply's indexing, a successful run's trace and
-  its every completed prefix, the original single-permutation interpreter, the log of the calls
-  tagged by call site, and the group starts without ghost reachability. A separate module on the
-  bridge (`LeanVM.Protocol.PQBridge`), which it leaves unchanged; nothing imports this module.
+  The correspondence between a run of the compiled verifier and the bridge's sponge run along a
+  history (`PQBridge.runHist`).
 -/
 
 module
@@ -22,9 +19,8 @@ public import LeanVM.Protocol.WithHashBridge
   a `StateM` program, not only its last sponge).
 * **Successful steps, at every completed prefix** (`Step`, `Steps`, `runWithHash_eq_some_iff_steps`,
   `Steps.after`, `Steps.runHist_writer`, `Steps.prefix`, `runWithHash_prefixes`,
-  `runWithHash_sponge_projection`, and the inversions `Step.read_eq`, `Step.sample_eq`,
-  `Step.grind_eq`, `Step.commit_eq`, `Step.query_eq`): a run of `runWithHash` with any hash `H` and
-  any total state function `F` returns exactly when it is a trace of the interpreter's successful steps,
+  `runWithHash_sponge_projection`, and the inversion `Step.sample_eq`): a run of `runWithHash` with
+  any hash `H` and any total state function `F` returns exactly when it is a trace of the interpreter's successful steps,
   which records the actual scalars, challenges, bits, commitment shapes and opening rows, and whose
   auxiliary records (nonces, root halves) form one supply; along every completed prefix of the trace
   the program follows the history to the actual continuation and the sponge run with that one supply
@@ -43,7 +39,7 @@ public import LeanVM.Protocol.WithHashBridge
   sponge run's log, at every completed prefix; every call is one or the other. The tags are the
   observer's, by call site and never by value: no independence of the two sites follows.
 * **Group starts without `Reachable`** (`read_inv_of_after`, `grind_inv_of_after`,
-  `commit_inv_of_after`, `group_start_of_after`, `after_of_reachable`, `group_start_of_run`,
+  `commit_inv_of_after`, `group_start_of_after`, `group_start_of_run`,
   `group_start_next_sample`, `Steps.group_start_actual`, `group_start_actual_of_run`,
   `group_start_call_of_run`): `group_start_along` with `P.after h = some q` in place of `Reachable`;
   at a read or a commitment it describes the squeeze that would come next, and only a next challenge
@@ -62,7 +58,9 @@ log facts of the calls by call site through `runWithHash`, `openWithHash` and `k
 
 The run starts from a given state: the statement's digest and the sponge's seed, computed before it,
 are outside these theorems. Nothing here makes a history `Reachable`: its committed words are
-annotations, and the opening rows need not be answers from them (`not_reachable_of_after`).
+annotations, and the opening rows need not be answers from them (`not_reachable_of_after`). The
+theorems of `PQBridge` that take `Reachable` (`accept_not_doomed`, `D_at_first_commit'`,
+`accept_not_doomed_of_not_good`) therefore do not apply to a history taken from a run here.
 -/
 
 namespace LeanVM.Protocol.PQBridge
@@ -662,15 +660,6 @@ theorem runWithHash_eq_some_iff_steps {α : Type} (P : VerifierProgram α) (s : 
   · rintro ⟨tr, htr⟩
     exact htr.runWithHash_eq
 
-/-- A read's scalar is the one the step parsed; it is absorbed and recorded. -/
-theorem Step.read_eq {α : Type} {P P' : VerifierProgram α} {s s' : VerifierProgramState}
-    {x : Parameters.E} {a : StepAux} (hs : Step H F P s (.read x) a P' s') :
-    takeScalar s.proof = some (x, s'.proof) ∧ s.sponge.ground = none ∧
-      s'.sponge = absorb (m := Id) F s.sponge x dsObserve ∧ s'.roots = s.roots ∧
-      s'.read.scalars = s.read.scalars ++ [x] := by
-  cases hs with
-  | read _ hx hg => exact ⟨hx, hg, rfl, rfl, rfl⟩
-
 /-- A step's challenge is the actual squeeze's, from the step's sponge: drawn from the grind's
 permutation where one waits, else by a permutation of its own. -/
 theorem Step.sample_eq {α : Type} {P P' : VerifierProgram α} {s s' : VerifierProgramState}
@@ -678,40 +667,6 @@ theorem Step.sample_eq {α : Type} {P P' : VerifierProgram α} {s s' : VerifierP
     c = (squeeze (m := Id) F s.sponge).1 ∧ s'.sponge = (squeeze (m := Id) F s.sponge).2 := by
   cases hs
   exact ⟨rfl, rfl⟩
-
-/-- A proof of work's record is the nonce the step read, which passed. -/
-theorem Step.grind_eq {α : Type} {P P' : VerifierProgram α} {s s' : VerifierProgramState}
-    {b : ℕ} {a : StepAux} (hs : Step H F P s (.grind b) a P' s') :
-    takeScalar s.proof = some (a.nonce, s'.proof) ∧ s.sponge.ground = none ∧
-      powOk b (absorbNonce (m := Id) F s.sponge a.nonce).1 = true ∧
-      s'.sponge = (absorbNonce (m := Id) F s.sponge a.nonce).2 ∧
-      s'.read.scalars = s.read.scalars ++ [a.nonce] := by
-  cases hs with
-  | grind _ hn hg hp => exact ⟨hn, hg, hp, rfl, rfl⟩
-
-/-- A commitment's record is the root's two halves the step read; its root is their digest. -/
-theorem Step.commit_eq {α : Type} {P P' : VerifierProgram α} {s s' : VerifierProgramState}
-    {ht w : ℕ} {W : Word} {a : StepAux} (hs : Step H F P s (.commit ht w W) a P' s') :
-    ∃ rest₀ row, takeScalar s.proof = some (a.halves.1, rest₀) ∧
-      takeScalar rest₀ = some (a.halves.2, s'.proof) ∧ s.sponge.ground = none ∧
-      s'.sponge = absorb (m := Id) F (absorb (m := Id) F s.sponge a.halves.1 dsObserve)
-        a.halves.2 dsObserve ∧
-      s'.roots = s.roots ++ [(digestFromHalves a.halves, ht, w, row)] ∧
-      s'.read.scalars = s.read.scalars ++ [a.halves.1, a.halves.2] := by
-  cases hs with
-  | commit _ _ h₀ h₁ hg => exact ⟨_, _, h₀, h₁, hg, rfl, rfl, rfl⟩
-
-/-- An opening's rows are the leaves the opening the step checked rebuilt; the sponge is not
-touched. -/
-theorem Step.query_eq {α : Type} {P P' : VerifierProgram α} {s s' : VerifierProgramState}
-    {rows : List (List K)} {a : StepAux} (hs : Step H F P s (.query rows) a P' s') :
-    ∃ (i : ℕ) (ps : List ℕ) (root : Digest256) (height width row : ℕ) (openings : List Opening),
-      s.roots[i]? = some (root, height, width, row) ∧
-      openWithHash (m := Id) H root height width row ps s.proof = some (openings, s'.proof) ∧
-      rows = openings.map (·.leaf) ∧ s'.sponge = s.sponge ∧ s'.roots = s.roots ∧
-      s'.read.openings = s.read.openings ++ [openings] := by
-  cases hs with
-  | query _ hr ho => exact ⟨_, _, _, _, _, _, _, hr, ho, rfl, rfl, rfl, rfl⟩
 
 end Steps
 
@@ -1312,22 +1267,6 @@ theorem group_start_of_after (F : KeccakState → KeccakState) (sup : Supply) (�
       lastBlock_tag_nonzero _ hv2 hne2⟩⟩
   | sample c => exact he.elim
   | query rows => exact he.elim
-
-/-- `Reachable` histories are followed: `group_start_of_after` gives `group_start_along`. -/
-theorem after_of_reachable {α : Type} {P : VerifierProgram α} {h : List Ev}
-    (hr : P.Reachable h) : ∃ q, P.after h = some q := by
-  induction hr with
-  | nil => exact ⟨P, by simp [VerifierProgram.after]⟩
-  | @read _ k x _ hk _ =>
-    exact ⟨k x, by rw [VerifierProgram.after_append_single _ hk]; simp [VerifierProgram.after]⟩
-  | @sample _ k c _ hk _ =>
-    exact ⟨k c, by rw [VerifierProgram.after_append_single _ hk]; simp [VerifierProgram.after]⟩
-  | @grind _ _ k _ hk _ =>
-    exact ⟨k, by rw [VerifierProgram.after_append_single _ hk]; simp [VerifierProgram.after]⟩
-  | @commit _ _ _ _ k _ _ hk _ _ =>
-    exact ⟨k, by rw [VerifierProgram.after_append_single _ hk]; simp [VerifierProgram.after]⟩
-  | @query _ _ _ k rows _ hk _ _ =>
-    exact ⟨k rows, by rw [VerifierProgram.after_append_single _ hk]; simp [VerifierProgram.after]⟩
 
 /-- **Group starts along a successful run**: at every nonempty boundary prefix of the trace of a run
 of the verifier from its seed, the conclusion of `group_start_of_after` holds for the sponge run
