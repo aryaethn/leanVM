@@ -329,10 +329,8 @@ theorem rel_runWithHash {H₁ : Bytes → m₁ Digest256} {H₂ : Bytes → m₂
     intro s
     simp only [runWithHash]
     split
-    · split
-      · exact ρ.rel_bind (ρ.rel_absorb hF _ _ _) fun _ ↦
-          ρ.rel_bind (ρ.rel_absorb hF _ _ _) fun _ ↦ ih _
-      · exact ρ.rel_pure _
+    · exact ρ.rel_bind (ρ.rel_absorb hF _ _ _) fun _ ↦
+        ρ.rel_bind (ρ.rel_absorb hF _ _ _) fun _ ↦ ih _
     · exact ρ.rel_pure _
   | query i ps k ih =>
     intro s
@@ -422,18 +420,20 @@ theorem runWithHash_grind_of (bits : ℕ) (k : VerifierProgram α) (s : Verifier
       else pure none) := by
   simp only [runWithHash, hn, hg]
 
-/-- The commitment clause of the compiled run, where both halves parse and no challenge waits. -/
+/-- The commitment clause of the compiled run, where the root's 32 bytes parse and no challenge
+waits: the root is absorbed as its two halves. -/
 theorem runWithHash_commit_of (height width row : ℕ) (k : VerifierProgram α)
-    (s : VerifierProgramState) {x₀ x₁ : Parameters.E} {rest₀ rest : Bytes}
-    (h₀ : takeScalar s.proof = some (x₀, rest₀)) (h₁ : takeScalar rest₀ = some (x₁, rest))
-    (hg : s.sponge.ground = none) :
-    runWithHash H F (.commit height width row k) s = (absorb F s.sponge x₀ dsObserve >>= fun sp ↦
-      absorb F sp x₁ dsObserve >>= fun sponge ↦
+    (s : VerifierProgramState) {root : Digest256} {rest : Bytes}
+    (h : takeDigest s.proof = some (root, rest)) (hg : s.sponge.ground = none) :
+    runWithHash H F (.commit height width row k) s =
+      (absorb F s.sponge (digestHalves root).1 dsObserve >>= fun sp ↦
+      absorb F sp (digestHalves root).2 dsObserve >>= fun sponge ↦
       runWithHash H F k
         { sponge := sponge, proof := rest,
-          roots := s.roots ++ [(digestFromHalves (x₀, x₁), height, width, row)],
-          read := { scalars := s.read.scalars ++ [x₀, x₁], openings := s.read.openings } }) := by
-  simp only [runWithHash, h₀, h₁, hg]
+          roots := s.roots ++ [(root, height, width, row)],
+          read := { scalars := s.read.scalars ++ [(digestHalves root).1, (digestHalves root).2],
+                    openings := s.read.openings } }) := by
+  simp only [runWithHash, h, hg]
 
 /-- The opening clause of the compiled run, at a commitment that exists. -/
 theorem runWithHash_query_of (i : ℕ) (ps : List ℕ) (k : List (List K) → VerifierProgram α)
@@ -485,14 +485,16 @@ inductive Step {α : Type} :
         { sponge := (absorbNonce (m := Id) F s.sponge n).2, proof := rest, roots := s.roots,
           read := { scalars := s.read.scalars ++ [n], openings := s.read.openings } }
   | commit {height width row : ℕ} {k : VerifierProgram α} {s : VerifierProgramState}
-      {x₀ x₁ : Parameters.E} {rest₀ rest : Bytes} (n : Parameters.E) (W : Word) :
-      takeScalar s.proof = some (x₀, rest₀) → takeScalar rest₀ = some (x₁, rest) →
-      s.sponge.ground = none →
-      Step (.commit height width row k) s (.commit height width W) ⟨n, (x₀, x₁)⟩ k
-        { sponge := absorb (m := Id) F (absorb (m := Id) F s.sponge x₀ dsObserve) x₁ dsObserve,
+      {root : Digest256} {rest : Bytes} (n : Parameters.E) (W : Word) :
+      takeDigest s.proof = some (root, rest) → s.sponge.ground = none →
+      Step (.commit height width row k) s (.commit height width W) ⟨n, digestHalves root⟩ k
+        { sponge := absorb (m := Id) F
+            (absorb (m := Id) F s.sponge (digestHalves root).1 dsObserve) (digestHalves root).2
+            dsObserve,
           proof := rest,
-          roots := s.roots ++ [(digestFromHalves (x₀, x₁), height, width, row)],
-          read := { scalars := s.read.scalars ++ [x₀, x₁], openings := s.read.openings } }
+          roots := s.roots ++ [(root, height, width, row)],
+          read := { scalars := s.read.scalars ++ [(digestHalves root).1, (digestHalves root).2],
+                    openings := s.read.openings } }
   | query {i : ℕ} {ps : List ℕ} {k : List (List K) → VerifierProgram α} {s : VerifierProgramState}
       {root : Digest256} {height width row : ℕ} {openings : List Opening} {rest : Bytes}
       (a : StepAux) :
@@ -525,7 +527,7 @@ theorem Step.runWithHash_eq {α : Type} {P P' : VerifierProgram α} {s s' : Veri
     rw [runWithHash_grind_of H F _ _ s hn hg]
     show (if powOk _ _ then _ else _) = _
     simp only [hp, ↓reduceIte]
-  | commit n W h₀ h₁ hg => exact runWithHash_commit_of H F _ _ _ _ s h₀ h₁ hg
+  | commit n W h hg => exact runWithHash_commit_of H F _ _ _ _ s h hg
   | query a hr ho =>
     rw [runWithHash_query_of H F _ _ _ s hr, ho]
     rfl
@@ -593,7 +595,7 @@ theorem Step.evOps_writer {α : Type} {P P' : VerifierProgram α} {s s' : Verifi
       ((absorbNonce (logPerm F) s.sponge (sup.nonce i)).run L).2) = _
     rw [hn]
     rw [hw]
-  | commit n W h₀ h₁ hg =>
+  | commit n W h hg =>
     simp only at hh
     obtain ⟨w₀, hw₀⟩ := (writerRel _).rel_absorb hF s.sponge (sup.half i).1 dsObserve
     obtain ⟨w₁, hw₁⟩ := (writerRel _).rel_absorb hF
@@ -647,11 +649,11 @@ theorem runWithHash_eq_some_iff_steps {α : Type} (P : VerifierProgram α) (s : 
       obtain ⟨tr, htr⟩ := ih _ hr'
       exact ⟨(.grind bits, ⟨n, (0, 0)⟩) :: tr, .cons (.grind _ hn hg hp) htr⟩
     | commit height width row k ih =>
-      obtain ⟨x₀, x₁, rest₀, rest, h₀, h₁, hg, hr'⟩ :=
+      obtain ⟨root, rest, h, hg, hr'⟩ :=
         (runWithHash_commit_eq_some_iff H F height width row k s _).1 hr
       obtain ⟨tr, htr⟩ := ih _ hr'
-      exact ⟨(.commit height width fun _ ↦ List.replicate width 0, ⟨0, (x₀, x₁)⟩) :: tr,
-        .cons (.commit _ _ h₀ h₁ hg) htr⟩
+      exact ⟨(.commit height width fun _ ↦ List.replicate width 0, ⟨0, digestHalves root⟩) :: tr,
+        .cons (.commit _ _ h hg) htr⟩
     | query i ps k ih =>
       obtain ⟨root, height, width, row, openings, rest, hr₀, ho, hr'⟩ :=
         (runWithHash_query_eq_some_iff H F i ps k s _).1 hr
@@ -965,17 +967,17 @@ theorem Step.transcriptRun_eq {F : KeccakState → KeccakState} {α : Type}
     unfold transcriptRun
     rw [runWithHash_grind_of _ _ _ _ s hn' hg, run_bind_writer hw]
     simp only [hp, ↓reduceIte]
-  | @commit _ _ _ _ _ x₀ x₁ _ _ _ _ h₀ h₁ hg =>
-    obtain ⟨w₀, hw₀⟩ := (writerRel _).rel_absorb hF s.sponge x₀ dsObserve
+  | @commit _ _ _ _ _ root _ _ _ h hg =>
+    obtain ⟨w₀, hw₀⟩ := (writerRel _).rel_absorb hF s.sponge (digestHalves root).1 dsObserve
     obtain ⟨w₁, hw₁⟩ := (writerRel _).rel_absorb hF
-      (absorb (m := Id) F s.sponge x₀ dsObserve) x₁ dsObserve
+      (absorb (m := Id) F s.sponge (digestHalves root).1 dsObserve) (digestHalves root).2 dsObserve
     show _ = StateT.run (transcriptRun F _ _)
       ((absorb (logPerm F) ((absorb (logPerm F) s.sponge (sup.half i).1 dsObserve).run L).1
         (sup.half i).2 dsObserve).run
         ((absorb (logPerm F) s.sponge (sup.half i).1 dsObserve).run L).2).2
-    rw [show sup.half i = (x₀, x₁) from hh, hw₀, hw₁]
+    rw [show sup.half i = digestHalves root from hh, hw₀, hw₁]
     unfold transcriptRun
-    rw [runWithHash_commit_of _ _ _ _ _ _ s h₀ h₁ hg, run_bind_writer hw₀, run_bind_writer hw₁]
+    rw [runWithHash_commit_of _ _ _ _ _ _ s h hg, run_bind_writer hw₀, run_bind_writer hw₁]
   | @query _ ps _ _ root height width row _ _ _ hr ho =>
     show _ = StateT.run (transcriptRun F _ _) L
     unfold transcriptRun
@@ -1022,13 +1024,13 @@ theorem Step.runTagged_eq {F : KeccakState → KeccakState} {α : Type}
     unfold runTagged
     rw [runWithHash_grind_of _ _ _ _ s hn hg, run_bind_writer hw]
     simp only [hp, ↓reduceIte]
-  | @commit _ _ _ _ _ x₀ x₁ _ _ _ _ h₀ h₁ hg =>
-    obtain ⟨w₀, hw₀⟩ := (writerRel _).rel_absorb hF s.sponge x₀ dsObserve
+  | @commit _ _ _ _ _ root _ _ _ h hg =>
+    obtain ⟨w₀, hw₀⟩ := (writerRel _).rel_absorb hF s.sponge (digestHalves root).1 dsObserve
     obtain ⟨w₁, hw₁⟩ := (writerRel _).rel_absorb hF
-      (absorb (m := Id) F s.sponge x₀ dsObserve) x₁ dsObserve
+      (absorb (m := Id) F s.sponge (digestHalves root).1 dsObserve) (digestHalves root).2 dsObserve
     refine ⟨w₀ ++ w₁, fun L ↦ ?_⟩
     unfold runTagged
-    rw [runWithHash_commit_of _ _ _ _ _ _ s h₀ h₁ hg, run_bind_writer hw₀, run_bind_writer hw₁,
+    rw [runWithHash_commit_of _ _ _ _ _ _ s h hg, run_bind_writer hw₀, run_bind_writer hw₁,
       List.append_assoc]
   | @query _ ps _ _ root height width row _ _ _ hr ho =>
     obtain ⟨w, hw⟩ := (writerRel _).rel_openWithHash

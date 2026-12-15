@@ -35,7 +35,6 @@ namespace LeanVM.Protocol.PQBridge
 open LeanVM.Parameters LeanVM.Semantics LeanVM.Protocol LeanVM.Protocol.Compile
 open LeanVM.Protocol.Compile.Rom LeanVM.Protocol.Verifier LeanVM.Protocol.LeanIsa
 open LeanVM.Protocol.EndToEnd LeanVM.Protocol.EndToEnd.Front LeanVM.Protocol.EndToEnd.Sound
-open LeanVM.Protocol.EndToEnd.Complete (publicInputDigest)
 open scoped ENNReal
 
 @[expose] public section
@@ -320,7 +319,7 @@ theorem no_candidate_not_doomed_accept {l₁ t : List Ev} {a : Verifier.Layout �
     obtain ⟨s₀, -, hreads⟩ := good_of_readSizes (prog := prog) hl₁
     have hc : commits [Ev.commit ht w W] = [(ht, w, W)] := rfl
     unfold firstWord
-    rw [commits_append_hist, hreads, commits_map_read, hc]
+    rw [commits_append, hreads, commits_map_read, hc]
     rfl
   rw [firstWord_append hfw0] at hfw
   obtain rfl := Option.some.inj hfw
@@ -336,8 +335,8 @@ end L3
 /-- The scalars and tags a list of rate lanes carries, four lanes a slot, up to the first slot
 whose tag lane is zero. -/
 def decodeLanes : List UInt64 → List (E × Nat)
-  | a :: b :: _ :: d :: rest =>
-    if d = 0 then [] else (E.ofLimbs (K.ofLane a) (K.ofLane b), d.toNat) :: decodeLanes rest
+  | a :: b :: c :: d :: rest =>
+    if d = 0 then [] else (E.ofLimbs (K.ofLane a) (K.ofLane b) (K.ofLane c), d.toNat) :: decodeLanes rest
   | _ => []
 
 /-- The scalars and tags a Keccak input block carries in its rate. -/
@@ -358,12 +357,13 @@ theorem toUInt64_toNat {t : Nat} (h : t < 2 ^ 64) : (t.toUInt64).toNat = t := by
   rw [Nat.toUInt64, UInt64.toNat_ofNat', Nat.mod_eq_of_lt h]
 
 theorem ofLimbs_limb (x : E) :
-    E.ofLimbs (K.ofLane (x.limb 0).lane) (K.ofLane (x.limb 1).lane) = x := by
-  rcases x with ⟨⟨a⟩, ⟨b⟩⟩
+    E.ofLimbs (K.ofLane (x.limb 0).lane) (K.ofLane (x.limb 1).lane) (K.ofLane (x.limb 2).lane) =
+      x := by
+  rcases x with ⟨⟨a⟩, ⟨b⟩, ⟨c⟩⟩
   simp [E.limb]
 
-theorem ofLimbs_limb' (x : E) : E.ofLimbs (x.limb 0) (x.limb 1) = x := by
-  rcases x with ⟨a, b⟩
+theorem ofLimbs_limb' (x : E) : E.ofLimbs (x.limb 0) (x.limb 1) (x.limb 2) = x := by
+  rcases x with ⟨a, b, c⟩
   simp [E.limb]
 
 theorem decodeLanes_pendingLanes :
@@ -1186,16 +1186,16 @@ theorem run_grind_sponge (bits : ℕ) (k : VerifierProgram α) (s : VerifierProg
   simp [Compile.run, h, hg]
 
 theorem run_commit_sponge (ht w r : ℕ) (k : VerifierProgram α) (s : VerifierProgramState)
-    {x₀ x₁ : E} {rest₀ rest₁ : Proof} (h₀ : takeScalar s.proof = some (x₀, rest₀))
-    (h₁ : takeScalar rest₀ = some (x₁, rest₁)) (hg : s.sponge.ground = none) :
+    {root : Digest256} {rest : Proof} (h : takeDigest s.proof = some (root, rest))
+    (hg : s.sponge.ground = none) :
     Compile.run π (.commit ht w r k) s = (do
-      let sponge ← absorb π s.sponge x₀ dsObserve
-      let sponge ← absorb π sponge x₁ dsObserve
-      let root := KeccakHash.digestFromHalves (x₀, x₁)
-      let read := { s.read with scalars := s.read.scalars ++ [x₀, x₁] }
+      let sponge ← absorb π s.sponge (KeccakHash.digestHalves root).1 dsObserve
+      let sponge ← absorb π sponge (KeccakHash.digestHalves root).2 dsObserve
+      let read := { s.read with
+        scalars := s.read.scalars ++ [(KeccakHash.digestHalves root).1, (KeccakHash.digestHalves root).2] }
       let roots := s.roots ++ [(root, ht, w, r)]
-      Compile.run π k { s with sponge := sponge, proof := rest₁, roots := roots, read := read }) := by
-  simp [Compile.run, h₀, h₁, hg]
+      Compile.run π k { s with sponge := sponge, proof := rest, roots := roots, read := read }) := by
+  simp [Compile.run, h, hg]
 
 end RunClauses
 
@@ -1425,7 +1425,7 @@ theorem accept_not_doomed_of_not_good' {l₁ t : List Ev} {a : Verifier.Layout �
     obtain ⟨s₀, -, hreads⟩ := good_of_readSizes (prog := prog) hl₁
     have hc : commits [Ev.commit ht w W] = [(ht, w, W)] := rfl
     unfold firstWord
-    rw [commits_append_hist, hreads, commits_map_read, hc]
+    rw [commits_append, hreads, commits_map_read, hc]
     rfl
   exact ⟨s, a.2, W, announced_eq prog hpre hl₁ ha, firstWord_append hfw0 t, q, hq, hM⟩
 
