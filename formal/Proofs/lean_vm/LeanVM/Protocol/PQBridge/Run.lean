@@ -270,7 +270,7 @@ theorem rel_climbLevelsWithHash {H₁ : Bytes → m₁ Digest256} {H₂ : Bytes 
   | 0, _, _ => ρ.rel_pure _
   | height + 1, nodes, bytes => by
     simp only [climbLevelsWithHash]
-    rcases pairUp nodes bytes with _ | ⟨pairs, bytes'⟩
+    rcases Merkle.pairUp (w := 4) nodes bytes with _ | ⟨pairs, bytes'⟩
     · exact ρ.rel_pure _
     · refine ρ.rel_bind (ρ.rel_mapM (fun p ↦ ?_) _) fun up ↦
         ρ.rel_bind (rel_climbLevelsWithHash hH height up bytes') fun r ↦ ?_
