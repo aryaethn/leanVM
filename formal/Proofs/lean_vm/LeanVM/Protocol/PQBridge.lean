@@ -1769,6 +1769,18 @@ theorem group_stream_prefix (bytecode : List K) (pd : Digest256) (sup sup' : Sup
     rw [stream_prefix_of_sizes bytecode pd sup sup' h h' hsz n]
     exact histStream_take_eq sup' hist' n⟩
 
+/-- **Target, not proved: (prefix) for histories no returning history is known to extend.** Two
+reachable histories that announce the same sizes absorb the same number of scalars in their first
+`n` events. `stream_prefix_of_sizes` proves it where both return; the draft's section 8.3 needs
+only that case, since the winning group sits on a returning run. -/
+def PrefixPartialTarget (bytecode : List K) (pd : Digest256) : Prop :=
+  ∀ (sup sup' : Supply) (h₂ h₂' : List Ev),
+    (leanVmVerifierProgram bytecode pd).Reachable h₂ →
+    (leanVmVerifierProgram bytecode pd).Reachable h₂' →
+    skSizes.length ≤ h₂.length → skSizes.length ≤ h₂'.length →
+    h₂.take skSizes.length = h₂'.take skSizes.length → ∀ n, n ≤ h₂.length → n ≤ h₂'.length →
+      (histStream sup 0 (h₂.take n)).length = (histStream sup' 0 (h₂'.take n)).length
+
 end L9
 
 end
