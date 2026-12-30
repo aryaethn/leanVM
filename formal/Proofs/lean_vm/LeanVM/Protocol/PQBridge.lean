@@ -1659,6 +1659,118 @@ theorem kstate_accept_escape {h : List Ev} (hr : (Pv prog input).Reachable h)
 
 end L8
 
+/-! ## L9: a group start's input is a prefix of every later group's input (draft §8.3, (prefix))
+
+The draft's Model I analysis needs, for `j < i`, group `j`'s input `x̂_j` to be a function of group
+`i`'s input `x̂_i`: the earlier challenge `T_j (x̂_j)` is then read off `x̂_i`. Here the input is the
+stream of tagged scalars and nonces the sponge absorbed (`stream_from_blocks` recovers it from the
+logged blocks, `stream_unique` makes it unique). Two facts give it:
+
+* the stream of a prefix of a history is a prefix of the history's stream (`histStream_append`);
+* the stream's length at the `n`-th event is fixed by the announced sizes, because each event's
+  contribution is fixed by the operation of the skeleton those sizes fix
+  (`fits_streamLen`, `stream_prefix_of_sizes`).
+
+So `x̂_j = take L x̂_i`, with `L` a function of the first eight scalars of `x̂_i` and of `j`
+(`group_stream_prefix`). It is stated for prefixes of returning histories, which is where the draft
+uses it: the group whose bad event wins sits on a run on which the verifier returns. -/
+
+section L9
+
+/-- The scalars and nonces a history absorbs, in order: the stream `stream_from_blocks` recovers. -/
+def histStream (sup : Supply) : ℕ → List Ev → List (LeanVM.Parameters.E × Nat)
+  | _, [] => []
+  | i, e :: es => (evOps sup i e).flatMap SOp.stream ++ histStream sup (i + 1) es
+
+theorem histStream_append (sup : Supply) :
+    ∀ (h h' : List Ev) (i : ℕ),
+      histStream sup i (h ++ h') = histStream sup i h ++ histStream sup (i + h.length) h'
+  | [], h', i => by simp [histStream]
+  | e :: es, h', i => by
+    have ih := histStream_append sup es h' (i + 1)
+    have hl : i + 1 + es.length = i + (e :: es).length := by simp; omega
+    rw [hl] at ih
+    simp only [List.cons_append, histStream]
+    rw [ih, List.append_assoc]
+
+/-- How many scalars an event puts in the stream. -/
+def evStreamLen : Ev → ℕ
+  | .read _ => 1
+  | .sample _ => 0
+  | .grind _ => 1
+  | .commit .. => 2
+  | .query _ => 0
+
+/-- How many scalars the event an operation fixes puts in the stream. -/
+def opStreamLen : Op → ℕ
+  | .read => 1
+  | .sample => 0
+  | .grind _ => 1
+  | .commit .. => 2
+  | .query .. => 0
+
+theorem histStream_length (sup : Supply) :
+    ∀ (h : List Ev) (i : ℕ), (histStream sup i h).length = (h.map evStreamLen).sum
+  | [], i => by simp [histStream]
+  | e :: es, i => by
+    have ih := histStream_length sup es (i + 1)
+    have he : ((evOps sup i e).flatMap SOp.stream).length = evStreamLen e := by
+      cases e <;> simp [evOps, SOp.stream, evStreamLen]
+    simp only [histStream, List.length_append, he, ih, List.map_cons, List.sum_cons]
+
+/-- **A skeleton fixes every event's contribution to the stream.** -/
+theorem fits_streamLen {α : Type} :
+    ∀ {cs : List LeanVM.Parameters.E} {p : VerifierProgram α} {h : List Ev} {sk : List Op},
+      Fits cs p h sk → h.map evStreamLen = sk.map opStreamLen
+  | _, _, [], _, hf => by rw [Fits] at hf; subst hf; rfl
+  | _, _, _ :: _, [], hf => by rw [Fits] at hf; exact hf.elim
+  | cs, p, e :: h, op :: sk, hf => by
+    rw [Fits] at hf
+    obtain ⟨ho, p', hp, hf'⟩ := hf
+    have ih := fits_streamLen hf'
+    have key : evStreamLen e = opStreamLen op := by
+      cases p <;> cases e <;> cases op <;>
+        simp_all [opFits, VerifierProgram.after, evStreamLen, opStreamLen]
+    simp only [List.map_cons, key, ih]
+
+/-- **The stream's length at the `n`-th event is a function of the announced sizes.** Two
+histories on which the verifier returns and that announce the same sizes absorb the same number of
+scalars in their first `n` events, for every `n`. -/
+theorem stream_prefix_of_sizes (bytecode : List K) (pd : Digest256) (sup sup' : Supply)
+    {hist hist' : List Ev} {b b' : Bool}
+    (h : (leanVmVerifierProgram bytecode pd).after hist = some (.ret b))
+    (h' : (leanVmVerifierProgram bytecode pd).after hist' = some (.ret b'))
+    (hsz : hist.take skSizes.length = hist'.take skSizes.length) (n : ℕ) :
+    (histStream sup 0 (hist.take n)).length = (histStream sup' 0 (hist'.take n)).length := by
+  obtain ⟨sk, hf, hf'⟩ := same_sizes_same_skeleton bytecode pd h h' hsz
+  rw [histStream_length, histStream_length, List.map_take, List.map_take,
+    fits_streamLen hf, fits_streamLen hf']
+
+theorem histStream_take_eq (sup : Supply) (hist : List Ev) (n : ℕ) :
+    histStream sup 0 (hist.take n) =
+      (histStream sup 0 hist).take (histStream sup 0 (hist.take n)).length := by
+  have := histStream_append sup (hist.take n) (hist.drop n) 0
+  rw [List.take_append_drop] at this
+  rw [this]
+  simp
+
+/-- **(prefix).** On a run on which the verifier returns, the stream at the `n`-th event is the
+first `L` scalars of the whole stream, and `L` is the same on every returning run that announces
+the same sizes. So group `j`'s input is a function of group `i`'s input, `j < i`: cut `L`, which
+the skeleton of the first eight scalars fixes, from `x̂_i`. -/
+theorem group_stream_prefix (bytecode : List K) (pd : Digest256) (sup sup' : Supply)
+    {hist hist' : List Ev} {b b' : Bool}
+    (h : (leanVmVerifierProgram bytecode pd).after hist = some (.ret b))
+    (h' : (leanVmVerifierProgram bytecode pd).after hist' = some (.ret b'))
+    (hsz : hist.take skSizes.length = hist'.take skSizes.length) (n : ℕ) :
+    ∃ L : ℕ, histStream sup 0 (hist.take n) = (histStream sup 0 hist).take L ∧
+      histStream sup' 0 (hist'.take n) = (histStream sup' 0 hist').take L :=
+  ⟨_, histStream_take_eq sup hist n, by
+    rw [stream_prefix_of_sizes bytecode pd sup sup' h h' hsz n]
+    exact histStream_take_eq sup' hist' n⟩
+
+end L9
+
 end
 
 end LeanVM.Protocol.PQBridge
