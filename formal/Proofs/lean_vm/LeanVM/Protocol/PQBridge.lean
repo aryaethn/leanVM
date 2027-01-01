@@ -43,18 +43,18 @@ open scoped ENNReal
 
 /-- The stack's root program, followed by anything, is a commitment node only at the first level
 of the ladder. -/
-theorem commitStack_bind_commit {β : Type} {logN ρ lanes ht w r : ℕ}
+theorem commitStack_bind_commit {β : Type} {logN ρ lanes ht w : ℕ}
     {f : Unit → VerifierProgram β} {k : VerifierProgram β}
-    (h : (commitStack logN ρ lanes).bind f = .commit ht w r k) :
+    (h : (commitStack logN ρ lanes).bind f = .commit ht w k) :
     ∃ level rest, Whir.ladder logN ρ = some (level :: rest) ∧
-      ht = levelHeight logN level ∧ w = 2 ^ level.fold ∧ r = lanes := by
+      ht = levelHeight logN level ∧ w = lanes := by
   unfold commitStack at h
   rcases hl : Whir.ladder logN ρ with _ | _ | ⟨level, rest⟩
   · simp [hl, Verifier.liftOption, VerifierProgram.bind] at h
   · simp [hl, Verifier.liftOption, VerifierProgram.bind] at h
   · simp only [hl, Verifier.liftOption, VerifierProgram.bind_eq, VerifierProgram.bind,
       VerifierProgram.readCommitment, VerifierProgram.commit.injEq] at h
-    exact ⟨level, rest, rfl, h.1.symm, h.2.1.symm, h.2.2.1.symm⟩
+    exact ⟨level, rest, rfl, h.1.symm, h.2.1.symm⟩
 
 
 
@@ -116,7 +116,7 @@ theorem reachable_grind_inv {P : VerifierProgram Bool} {h : List Ev} {b : ℕ}
 
 theorem reachable_commit_inv' {P : VerifierProgram Bool} {h : List Ev} {ht w : ℕ} {W : Word}
     (hr : P.Reachable (h ++ [Ev.commit ht w W])) :
-    ∃ r k, P.after h = some (.commit ht w r k) ∧ WellShaped w W ∧ P.Reachable h := by
+    ∃ k, P.after h = some (.commit ht w k) ∧ WellShaped w W ∧ P.Reachable h := by
   generalize hh : h ++ [Ev.commit ht w W] = h' at hr
   cases hr with
   | nil => simp at hh
@@ -129,11 +129,11 @@ theorem reachable_commit_inv' {P : VerifierProgram Bool} {h : List Ev} {ht w : �
   | grind _ _ =>
     have := (List.append_inj' hh rfl).2
     simp at this
-  | @commit h₀ ht₀ w₀ r k word hr' hk hw =>
+  | @commit h₀ ht₀ w₀ k word hr' hk hw =>
     obtain ⟨rfl, he⟩ := List.append_inj' hh rfl
     simp only [List.cons.injEq, Ev.commit.injEq, and_true] at he
     obtain ⟨rfl, rfl, rfl⟩ := he
-    exact ⟨r, k, hk, hw, hr'⟩
+    exact ⟨k, hk, hw, hr'⟩
   | query _ _ _ =>
     have := (List.append_inj' hh rfl).2
     simp at this
@@ -155,7 +155,7 @@ theorem prover_move_keeps_doom (C : CertG P G) {h : List Ev} {e : Ev} (he : IsPr
     obtain ⟨k, hk, hrh⟩ := reachable_grind_inv hr
     exact C.grind hrh hk hD
   | commit ht w W =>
-    obtain ⟨r, k, hk, hw, hrh⟩ := reachable_commit_inv' hr
+    obtain ⟨k, hk, hw, hrh⟩ := reachable_commit_inv' hr
     exact C.commit W hrh hk hw hD
   | sample c => exact he.elim
   | query rows => exact he.elim
@@ -242,7 +242,7 @@ theorem D_at_first_commit {l₁ : List Ev} {a : Verifier.Layout × ℕ} {ht w : 
     (hr : (leanVmVerifierProgram (bytecodeWords prog) (publicInputDigest input)).Reachable
       (l₁ ++ [Ev.commit ht w W])) :
     (stmtCert O prog input).D (l₁ ++ [Ev.commit ht w W]) := by
-  obtain ⟨r, k, hafter, hwell, -⟩ := reachable_commit_inv' hr
+  obtain ⟨k, hafter, hwell, -⟩ := reachable_commit_inv' hr
   obtain ⟨lay, ρ⟩ := a
   obtain ⟨s, hg, hreads⟩ := good_of_readSizes (prog := prog) hl₁
   obtain ⟨hlay, hs, hadm⟩ := hg
@@ -258,7 +258,7 @@ theorem D_at_first_commit {l₁ : List Ev} {a : Verifier.Layout × ℕ} {ht w : 
     exact ⟨_, rfl⟩
   obtain ⟨f, hf⟩ := hP
   rw [hf, Option.some.injEq] at hafter
-  obtain ⟨level, rest, hlad, hht, hw', -⟩ := commitStack_bind_commit hafter
+  obtain ⟨level, rest, hlad, hht, hw'⟩ := commitStack_bind_commit hafter
   have hce' : (commitStack (verifierLayout prog s).stackLog ρ
       (verifierLayout prog s).stackLanes).after [Ev.commit ht w W] = some (.ret ()) := by
     subst hht hw'
@@ -273,7 +273,7 @@ theorem D_at_first_commit {l₁ : List Ev} {a : Verifier.Layout × ℕ} {ht w : 
     obtain ⟨-, rfl, rfl⟩ := Ev.commit.inj he
     exact hwell
   have hshape : O.ShapeOK₀ (μs prog s) ρ (commits (l₁ ++ [Ev.commit ht w W])) := by
-    rw [hcomm]; exact O.shape_commitStack hadm hwell' hce'
+    rw [hcomm]; exact O.shape_commitStack hadm (stackLanes_le prog s) hwell' hce'
   have hdoom : RootDoom O prog s ρ (commits (l₁ ++ [Ev.commit ht w W])) :=
     ⟨hshape, O.word₀ _, O.shape_word hshape⟩
   exact leanVmSpec_D_commit O prog input hl₁ ⟨rfl, hs, hadm⟩ hce' hdoom
@@ -765,7 +765,7 @@ theorem ReadsOnly.bind {α β : Type} (f : α → VerifierProgram β) (p : Verif
   | read k ih => intro hp hf x; exact ih x (hp x) hf
   | sample k ih => intro hp; exact hp.elim
   | grind b k ih => intro hp; exact hp.elim
-  | commit h w r k ih => intro hp; exact hp.elim
+  | commit h w k ih => intro hp; exact hp.elim
   | query i ps k ih => intro hp; exact hp.elim
 
 /-- Nodes reached by a run of a reads-only program are reads-only. -/
@@ -786,7 +786,7 @@ theorem ReadsOnly.after {α : Type} (l : List Ev) :
       exact ih (hp _) h
     | sample k => exact hp.elim
     | grind b k => exact hp.elim
-    | commit h w r k => exact hp.elim
+    | commit h w k => exact hp.elim
     | query i ps k => exact hp.elim
 
 /-- A run of a reads-only program has no commitment. -/
@@ -804,7 +804,7 @@ theorem ReadsOnly.commits_nil {α : Type} (l : List Ev) :
       simpa [commits] using ih (hp _) h
     | sample k => exact hp.elim
     | grind b k => exact hp.elim
-    | commit h w r k => exact hp.elim
+    | commit h w k => exact hp.elim
     | query i ps k => exact hp.elim
 
 theorem readsOnly_readScalars {n : ℕ} : ReadsOnly (VerifierProgram.readScalars n) := by
@@ -878,7 +878,7 @@ theorem first_commit_decomp {h : List Ev} {ht w : ℕ} {W : Word}
       (h ++ [Ev.commit ht w W]))
     (hfirst : commits h = []) :
     ∃ a, (readAnnouncedSizes (bytecodeWords prog)).after h = some (.ret a) := by
-  obtain ⟨r, k, hafter, -, -⟩ := reachable_commit_inv' hr
+  obtain ⟨k, hafter, -, -⟩ := reachable_commit_inv' hr
   rw [leanVmVerifierProgram_eq, vePre] at hafter
   simp only [VerifierProgram.bind_eq, VerifierProgram.bind_assoc] at hafter
   rcases VerifierProgram.after_bind_cases _ hafter with ⟨q, hq, hbind⟩ | ⟨a, l₁, l₂, rfl, h1, h2, h3⟩
@@ -890,7 +890,7 @@ theorem first_commit_decomp {h : List Ev} {ht w : ℕ} {W : Word}
     | read k' => simp [VerifierProgram.bind] at hbind
     | sample k' => simp [VerifierProgram.bind] at hbind
     | grind b k' => simp [VerifierProgram.bind] at hbind
-    | commit a b c d => exact hnc.elim
+    | commit a b c => exact hnc.elim
     | query a b c => exact hnc.elim
   · -- after a return of `readAnnouncedSizes`: the first event is the root's commitment
     obtain ⟨e, es, rfl⟩ := List.exists_cons_of_ne_nil h2
@@ -1056,7 +1056,7 @@ theorem runHist_inv (F : KeccakState → KeccakState) (sup : Supply) :
             (.inr hk)
         · simp at hq
       | _ => simp [VerifierProgram.after] at hq
-    | commit ht w r k =>
+    | commit ht w k =>
       have hg0 : sp.ground = none := hg.resolve_right (by rintro ⟨k', h'⟩; cases h')
       cases e with
       | commit ht' w' W =>
@@ -1122,12 +1122,12 @@ theorem group_start_along (F : KeccakState → KeccakState) (sup : Supply) (σ :
     · exact hnz
     · exact group_start_squeeze F _ _ hgr
   | commit ht w W =>
-    obtain ⟨r, k, hk, -, -⟩ := reachable_commit_inv' hr
+    obtain ⟨k, hk, -, -⟩ := reachable_commit_inv' hr
     obtain ⟨hv1, hg1⟩ := runHist_inv F sup h' _ _ 0 ⟨σ, [], none⟩ [] hG hv0 (.inl rfl) hk
     rw [hR] at hv1 hg1
     have hv1' : ValidPending sp1.pending := hv1
     have hg1' : sp1.ground = none :=
-      (show sp1.ground = none ∨ ∃ k', VerifierProgram.commit ht w r k = .sample k' from hg1).resolve_right
+      (show sp1.ground = none ∨ ∃ k', VerifierProgram.commit ht w k = .sample k' from hg1).resolve_right
         (by rintro ⟨k', h'⟩; cases h')
     obtain ⟨hvs, hne', hnz⟩ := group_start_block F (PMove.commit (sup.half (0 + h'.length)).1
       (sup.half (0 + h'.length)).2) sp1 l1 hv1'
@@ -1185,15 +1185,15 @@ theorem run_grind_sponge (bits : ℕ) (k : VerifierProgram α) (s : VerifierProg
       else pure none) := by
   simp [Compile.run, h, hg]
 
-theorem run_commit_sponge (ht w r : ℕ) (k : VerifierProgram α) (s : VerifierProgramState)
+theorem run_commit_sponge (ht w : ℕ) (k : VerifierProgram α) (s : VerifierProgramState)
     {root : Digest256} {rest : Proof} (h : takeDigest s.proof = some (root, rest))
     (hg : s.sponge.ground = none) :
-    Compile.run π (.commit ht w r k) s = (do
+    Compile.run π (.commit ht w k) s = (do
       let sponge ← absorb π s.sponge (KeccakHash.digestHalves root).1 dsObserve
       let sponge ← absorb π sponge (KeccakHash.digestHalves root).2 dsObserve
       let read := { s.read with
         scalars := s.read.scalars ++ [(KeccakHash.digestHalves root).1, (KeccakHash.digestHalves root).2] }
-      let roots := s.roots ++ [(root, ht, w, r)]
+      let roots := s.roots ++ [(root, ht, w)]
       Compile.run π k { s with sponge := sponge, proof := rest, roots := roots, read := read }) := by
   simp [Compile.run, h, hg]
 
@@ -1343,7 +1343,7 @@ theorem node_at_C0 {h : List Ev} {p : VerifierProgram Bool}
     | read k' => rintro (⟨k, hk⟩ | ⟨i, ps, k, hk⟩) <;> simp [VerifierProgram.bind] at hk
     | sample k' => exact hro.elim
     | grind b k' => exact hro.elim
-    | commit a b c d => exact hro.elim
+    | commit a b c => exact hro.elim
     | query a b c => exact hro.elim
   · obtain ⟨e, es, rfl⟩ := List.exists_cons_of_ne_nil h2
     obtain ⟨ht', w', W', rfl⟩ := commitStack_bind_after_cons h3
@@ -1369,7 +1369,7 @@ theorem no_challenge_C0 {h : List Ev} (hr : (Pv prog input).Reachable h) (hc : c
     rcases List.mem_append.1 he with he | he
     · exact ih hc' e he
     · simp at he; subst he; simp [IsChallenge]
-  | @commit h ht w r k word hr' hk hw ih =>
+  | @commit h ht w k word hr' hk hw ih =>
     simp [Compile.commits_append, commits] at hc
   | @query h i ps k rows hr' hk hans ih =>
     have hc' : commits h = [] := by simpa [Compile.commits_append, commits] using hc
@@ -1390,7 +1390,7 @@ theorem doom_C1 {h : List Ev} (hr : (Pv prog input).Reachable h) (hc : commits h
     have hc' : commits h ≠ [] := by simpa [Compile.commits_append, commits] using hc
     exact (stmtCert O prog input).grind hr' hk
       (ih hc' fun e he ↦ hnc e (List.mem_append_left _ he))
-  | @commit h ht w r k word hr' hk hw ih =>
+  | @commit h ht w k word hr' hk hw ih =>
     by_cases hc0 : commits h = []
     · exact D_at_first_commit' O prog input (.commit word hr' hk hw) hc0
     · exact (stmtCert O prog input).commit word hr' hk hw
@@ -1453,7 +1453,7 @@ theorem esc_leaf (D : List Ev → Prop) (h : List Ev) {p : VerifierProgram Bool}
   | read k => simp [esc]
   | sample k => exact hp.elim
   | grind b k => simp [esc]
-  | commit ht w r k => simp [esc]
+  | commit ht w k => simp [esc]
   | query i ps k => exact hp.elim
 
 /-- **A pointwise comparison of leaves compares the escapes.** If the leaves reached by the group's
@@ -1485,7 +1485,7 @@ theorem esc_mono {P : VerifierProgram Bool} (D D' Inv : List Ev → Prop)
     rw [esc_leaf D' h (by simp [IsLeaf]), esc_leaf D h (by simp [IsLeaf])]
     have := hleaf h _ hI hr ha (by simp [IsLeaf])
     split_ifs <;> simp_all
-  | commit ht w r k ih =>
+  | commit ht w k ih =>
     intro h hI hr ha
     rw [esc_leaf D' h (by simp [IsLeaf]), esc_leaf D h (by simp [IsLeaf])]
     have := hleaf h _ hI hr ha (by simp [IsLeaf])
@@ -1582,7 +1582,7 @@ theorem kstate_prover_move {h : List Ev} {e : Ev} (hr : (Pv prog input).Reachabl
         cases e with
         | read x => obtain ⟨k, hk, -⟩ := reachable_read_inv hr'; rw [hb] at hk; cases hk
         | grind b' => obtain ⟨k, hk, -⟩ := reachable_grind_inv hr'; rw [hb] at hk; cases hk
-        | commit ht w' W => obtain ⟨r, k, hk, -, -⟩ := reachable_commit_inv' hr'; rw [hb] at hk; cases hk
+        | commit ht w' W => obtain ⟨k, hk, -, -⟩ := reachable_commit_inv' hr'; rw [hb] at hk; cases hk
         | sample c => exact he.elim
         | query rows => exact he.elim
       simp only [hnf, ↓reduceIte] at h0
